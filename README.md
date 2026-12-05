@@ -17,6 +17,6 @@ Open [`index.html`](index.html) in a browser. The portfolio is a static site and
 
 ## Publish with GitHub Pages
 
-A repository administrator can enable publishing under [Settings → Pages](https://github.com/mahmidrahman/mahmid.github.io/settings/pages). Select **Deploy from a branch**, choose **main** and **/ (root)**, and save.
+A repository administrator can enable publishing under [Settings → Pages](https://github.com/mahmidrahman/mahmidrahman.github.io/settings/pages). Select **Deploy from a branch**, choose **main** and **/ (root)**, and save.
 
-Once deployment succeeds, the portfolio will be available at [mahmidrahman.github.io/mahmid.github.io](https://mahmidrahman.github.io/mahmid.github.io/).
+The portfolio is live at [mahmidrahman.github.io](https://mahmidrahman.github.io/). To update it, edit `index.html` and commit the changes through GitHub with repository write access.

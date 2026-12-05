@@ -1955,15 +1955,7 @@
     </div>
   </div>
 
-  <!-- Customization Drawer Backdrop -->
-  
-
-  <!-- Customization Slide-Over Drawer -->
-  
-
   <script>
-    const STORAGE_KEY = "msr_portfolio_data_v6";
-
     const DEFAULT_EDUCATION_ITEMS = [
       {
         id: "edu-villanova",
@@ -2486,39 +2478,10 @@
       gallery: DEFAULT_GALLERY_ITEMS
     };
 
-    let portfolioData = loadPortfolioData();
+    const portfolioData = DEFAULT_PORTFOLIO_DATA;
     let activeProjectFilter = "all";
     let activeGalleryFilter = "all";
     let currentLightboxIndex = 0;
-    let activeFrameEditorIdx = null;
-    function loadPortfolioData() {
-      try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) return JSON.parse(JSON.stringify(DEFAULT_PORTFOLIO_DATA));
-        const parsed = JSON.parse(raw);
-        return {
-          ...JSON.parse(JSON.stringify(DEFAULT_PORTFOLIO_DATA)),
-          ...parsed,
-          education: Array.isArray(parsed.education) && parsed.education.length
-            ? parsed.education
-            : JSON.parse(JSON.stringify(DEFAULT_EDUCATION_ITEMS)),
-          gallery: Array.isArray(parsed.gallery) && parsed.gallery.length
-            ? parsed.gallery
-            : JSON.parse(JSON.stringify(DEFAULT_GALLERY_ITEMS))
-        };
-      } catch (e) {
-        return JSON.parse(JSON.stringify(DEFAULT_PORTFOLIO_DATA));
-      }
-    }
-
-    function savePortfolioData() {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(portfolioData));
-      } catch (e) {
-        // Ignore storage quota warnings if many high-res images are attached
-      }
-    }
-
     function escapeHtml(str) {
       return String(str || "")
         .replace(/&/g, "&amp;")
@@ -2526,29 +2489,6 @@
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;")
         .replace(/'/g, "&#39;");
-    }
-
-    function showToast(message, isError = false) {
-      const banner = document.getElementById("toast-banner");
-      const msgEl = document.getElementById("toast-message");
-      const iconEl = document.getElementById("toast-icon");
-      if (!banner || !msgEl) return;
-
-      msgEl.textContent = message;
-      iconEl.className = isError
-        ? "fa-solid fa-circle-exclamation text-rose-400"
-        : "fa-solid fa-circle-check text-emerald-400";
-
-      banner.classList.remove("hidden");
-      requestAnimationFrame(() => {
-        banner.classList.remove("translate-y-4", "opacity-0");
-      });
-
-      clearTimeout(window.__toastTimer);
-      window.__toastTimer = setTimeout(() => {
-        banner.classList.add("translate-y-4", "opacity-0");
-        setTimeout(() => banner.classList.add("hidden"), 300);
-      }, 3000);
     }
 
     function getEngineeringSvg(type) {
@@ -2720,7 +2660,7 @@
       const list = document.getElementById("education-list");
       if (!list) return;
       list.innerHTML = (portfolioData.education || [])
-        .map((edu, idx) => {
+        .map(edu => {
           const isBuet = edu.theme === "buet";
           const pillBg = isBuet ? "bg-red-900" : "bg-[#00205B]";
           const panelGradient = isBuet
@@ -2739,10 +2679,6 @@
                         : getEducationFallbackLogo(edu.theme)
                     }
                   </div>
-                  <label class="no-print text-[10px] font-semibold text-water-700 hover:underline cursor-pointer">
-                    <i class="fa-solid fa-upload mr-0.5"></i>${edu.logoData ? "Change Logo" : "Upload Logo"}
-                    <input type="file" accept="image/*" data-edu-photo-type="logoData" data-edu-idx="${idx}" class="edu-photo-input hidden" />
-                  </label>
                 </div>
 
                 <div class="min-w-0">
@@ -2776,13 +2712,6 @@
                     : getEducationFallbackCampus(edu.theme)
                 }
                 <div class="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/45 to-slate-950/25"></div>
-                <div class="relative z-10 flex justify-end no-print">
-                  <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-950/75 hover:bg-slate-900 text-white border border-white/20 text-[10px] font-semibold cursor-pointer backdrop-blur-2xs transition">
-                    <i class="fa-solid fa-camera"></i>
-                    <span>${edu.campusData ? "Change Campus Photo" : "Upload Campus Photo"}</span>
-                    <input type="file" accept="image/*" data-edu-photo-type="campusData" data-edu-idx="${idx}" class="edu-photo-input hidden" />
-                  </label>
-                </div>
                 <div class="relative z-10 text-white mt-auto">
                   <p class="text-[10px] uppercase tracking-widest ${tagColor} font-semibold">${escapeHtml(edu.bannerTag || "Campus")}</p>
                   <p class="text-xs font-medium text-slate-100 mt-0.5">${escapeHtml(edu.bannerSub || edu.institution)}</p>
@@ -2831,78 +2760,24 @@
           const posX = typeof item.posX === "number" ? item.posX : 50;
           const posY = typeof item.posY === "number" ? item.posY : 50;
           const zoom = typeof item.zoom === "number" ? item.zoom : 1;
-          const isFraming = activeFrameEditorIdx === item.originalIndex;
 
           return `
           <div class="group rounded-2xl border border-slate-200/90 bg-slate-50/60 overflow-hidden flex flex-col justify-between hover:shadow-sm transition">
             <div>
-              <div data-lightbox-idx="${item.originalIndex}" class="${isFraming ? "gal-drag-surface cursor-grab active:cursor-grabbing" : "gallery-open-trigger cursor-pointer"} relative aspect-[16/10] bg-slate-900 overflow-hidden select-none">
+              <div data-lightbox-idx="${item.originalIndex}" class="gallery-open-trigger cursor-pointer relative aspect-[16/10] bg-slate-900 overflow-hidden select-none">
                 ${
                   item.imageData
-                    ? `<img id="gal-thumb-img-${item.originalIndex}" src="${item.imageData}" alt="${escapeHtml(item.title)}" draggable="false" style="object-position: ${posX}% ${posY}%; transform: scale(${zoom}); transform-origin: ${posX}% ${posY}%;" class="w-full h-full object-cover ${isFraming ? "" : "group-hover:scale-105"} transition duration-200 pointer-events-none" />`
+                    ? `<img src="${item.imageData}" alt="${escapeHtml(item.title)}" draggable="false" style="object-position: ${posX}% ${posY}%; transform: scale(${zoom}); transform-origin: ${posX}% ${posY}%;" class="w-full h-full object-cover group-hover:scale-105 transition duration-200 pointer-events-none" />`
                     : `<div class="w-full h-full">${getEngineeringSvg(item.svgType)}</div>`
                 }
-                ${
-                  isFraming
-                    ? `<span class="no-print absolute top-2.5 left-2.5 px-2.5 py-1 rounded-md bg-teal-600 text-white text-[10px] font-semibold shadow-sm pointer-events-none">
-                        <i class="fa-solid fa-up-down-left-right mr-1"></i>Drag photo or use sliders below
-                      </span>`
-                    : `<span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] font-semibold backdrop-blur-2xs">
-                        <i class="fa-solid fa-expand mr-1"></i>View
-                      </span>`
-                }
-              </div>
-
-              ${
-                isFraming && item.imageData
-                  ? `<div class="no-print p-3 bg-slate-900 text-white border-b border-slate-700 space-y-2 text-[11px]">
-                      <div class="flex items-center justify-between">
-                        <span class="font-semibold text-sky-300"><i class="fa-solid fa-crop-simple mr-1"></i>Adjust Thumbnail Frame</span>
-                        <div class="flex items-center gap-2">
-                          <button type="button" data-reset-frame-idx="${item.originalIndex}" class="reset-frame-btn text-slate-300 hover:text-white underline cursor-pointer">Center</button>
-                          <button type="button" data-toggle-frame-idx="${item.originalIndex}" class="toggle-frame-btn px-2 py-0.5 rounded bg-teal-600 hover:bg-teal-500 text-white font-semibold cursor-pointer">Done</button>
-                        </div>
-                      </div>
-                      <div class="grid grid-cols-3 gap-2 items-center">
-                        <label class="flex flex-col gap-0.5">
-                          <span class="text-[10px] text-slate-300 flex justify-between"><span>Left/Right</span><span id="frame-val-x-${item.originalIndex}">${posX}%</span></span>
-                          <input type="range" min="0" max="100" value="${posX}" data-frame-axis="posX" data-frame-idx="${item.originalIndex}" class="gal-frame-slider accent-sky-400 cursor-pointer" />
-                        </label>
-                        <label class="flex flex-col gap-0.5">
-                          <span class="text-[10px] text-slate-300 flex justify-between"><span>Up/Down</span><span id="frame-val-y-${item.originalIndex}">${posY}%</span></span>
-                          <input type="range" min="0" max="100" value="${posY}" data-frame-axis="posY" data-frame-idx="${item.originalIndex}" class="gal-frame-slider accent-sky-400 cursor-pointer" />
-                        </label>
-                        <label class="flex flex-col gap-0.5">
-                          <span class="text-[10px] text-slate-300 flex justify-between"><span>Zoom</span><span id="frame-val-z-${item.originalIndex}">${zoom.toFixed(1)}x</span></span>
-                          <input type="range" min="1" max="2.2" step="0.05" value="${zoom}" data-frame-axis="zoom" data-frame-idx="${item.originalIndex}" class="gal-frame-slider accent-sky-400 cursor-pointer" />
-                        </label>
-                      </div>
-                    </div>`
-                  : ""
-              }
-
+                <span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] font-semibold backdrop-blur-2xs">
+                  <i class="fa-solid fa-expand mr-1"></i>View
+                </span>
               <div class="p-4">
                 <h3 class="font-bold text-xs sm:text-sm text-navy-900 leading-snug">${escapeHtml(item.title)}</h3>
                 <p class="text-[11px] font-medium text-water-700 mt-0.5">${escapeHtml(item.location)}</p>
                 <p class="text-xs text-slate-600 mt-2 leading-relaxed">${escapeHtml(item.caption)}</p>
               </div>
-            </div>
-            <div class="px-4 pb-3 pt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] no-print">
-              <label class="text-water-700 hover:underline font-semibold cursor-pointer">
-                <i class="fa-solid fa-upload mr-1"></i>${item.imageData ? "Replace" : "Upload Photo"}
-                <input type="file" accept="image/*" data-single-gal-idx="${item.originalIndex}" class="single-gal-input hidden" />
-              </label>
-              ${
-                item.imageData
-                  ? `<div class="flex items-center gap-2.5">
-                      <button type="button" data-toggle-frame-idx="${item.originalIndex}" class="toggle-frame-btn inline-flex items-center gap-1 px-2 py-0.5 rounded-md ${isFraming ? "bg-teal-600 text-white" : "bg-slate-200/80 text-slate-800 hover:bg-slate-300"} font-semibold cursor-pointer transition">
-                        <i class="fa-solid fa-crop-simple text-[10px]"></i>
-                        <span>${isFraming ? "Framing..." : "Move / Frame"}</span>
-                      </button>
-                      <button type="button" data-set-portrait-idx="${item.originalIndex}" class="set-portrait-btn text-slate-500 hover:text-navy-900 font-medium cursor-pointer">Portrait</button>
-                    </div>`
-                  : `<span class="text-slate-400">${escapeHtml(item.fileHint)}</span>`
-              }
             </div>
           </div>
         `;
@@ -2972,385 +2847,6 @@
       if (modal) modal.classList.add("hidden");
     }
 
-    function populateCustomizerForm() {
-      // 1. Profile & About
-      document.getElementById("cust-name").value = portfolioData.name || "";
-      document.getElementById("cust-role").value = portfolioData.role || "";
-      document.getElementById("cust-org").value = portfolioData.org || "";
-      document.getElementById("cust-location").value = portfolioData.location || "";
-      document.getElementById("cust-bio").value = (portfolioData.bio || []).join("\n\n");
-      document.getElementById("cust-research-areas").value = (portfolioData.researchAreas || []).join("\n");
-
-      // 2. Experience
-      document.getElementById("experience-editor-list").innerHTML = (portfolioData.experience || [])
-        .map((exp, idx) => `
-          <div class="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
-            <div class="flex items-center justify-between">
-              <p class="font-bold text-navy-900">Role #${idx + 1}</p>
-              <button type="button" data-del-list="experience" data-del-idx="${idx}" class="text-rose-600 hover:underline text-[11px] font-semibold cursor-pointer">Remove</button>
-            </div>
-            <input type="text" data-exp-field="role" data-exp-idx="${idx}" value="${escapeHtml(exp.role)}" placeholder="Job Title / Role" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-            <input type="text" data-exp-field="org" data-exp-idx="${idx}" value="${escapeHtml(exp.org)}" placeholder="Organization" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <input type="text" data-exp-field="period" data-exp-idx="${idx}" value="${escapeHtml(exp.period)}" placeholder="Dates (e.g. Feb 2026 – Present)" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-              <input type="text" data-exp-field="location" data-exp-idx="${idx}" value="${escapeHtml(exp.location)}" placeholder="Location" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-            </div>
-            <textarea rows="4" data-exp-field="bullets" data-exp-idx="${idx}" placeholder="Bullet points (one per line)" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white">${escapeHtml((exp.bullets || []).join("\n"))}</textarea>
-          </div>
-        `)
-        .join("");
-
-      // 3. Education & Logos
-      document.getElementById("education-editor-list").innerHTML = (portfolioData.education || [])
-        .map((edu, idx) => `
-          <div class="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2.5">
-            <div class="flex items-center justify-between">
-              <p class="font-bold text-navy-900">Degree #${idx + 1}: ${escapeHtml(edu.institution)}</p>
-              <button type="button" data-del-list="education" data-del-idx="${idx}" class="text-rose-600 hover:underline text-[11px] font-semibold cursor-pointer">Remove</button>
-            </div>
-            <input type="text" data-edu-field="institution" data-edu-idx="${idx}" value="${escapeHtml(edu.institution)}" placeholder="University / Institution" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-            <input type="text" data-edu-field="degree" data-edu-idx="${idx}" value="${escapeHtml(edu.degree)}" placeholder="Degree (e.g. M.S. in Civil Engineering)" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-            <input type="text" data-edu-field="certificate" data-edu-idx="${idx}" value="${escapeHtml(edu.certificate || "")}" placeholder="Additional Certificate (optional)" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <input type="text" data-edu-field="period" data-edu-idx="${idx}" value="${escapeHtml(edu.period)}" placeholder="Dates" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-              <input type="text" data-edu-field="location" data-edu-idx="${idx}" value="${escapeHtml(edu.location)}" placeholder="Location" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-            </div>
-            <input type="text" data-edu-field="scholarship" data-edu-idx="${idx}" value="${escapeHtml(edu.scholarship || "")}" placeholder="Scholarship / Honors" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-            <div class="grid grid-cols-2 gap-2 pt-1">
-              <label class="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-white border border-slate-300 text-slate-800 font-semibold cursor-pointer hover:bg-slate-100">
-                <i class="fa-solid fa-shield-halved text-water-700"></i>
-                <span>${edu.logoData ? "Replace Logo" : "Upload Logo"}</span>
-                <input type="file" accept="image/*" data-edu-photo-type="logoData" data-edu-idx="${idx}" class="edu-photo-input hidden" />
-              </label>
-              <label class="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-white border border-slate-300 text-slate-800 font-semibold cursor-pointer hover:bg-slate-100">
-                <i class="fa-solid fa-building-columns text-teal-700"></i>
-                <span>${edu.campusData ? "Replace Campus" : "Upload Campus"}</span>
-                <input type="file" accept="image/*" data-edu-photo-type="campusData" data-edu-idx="${idx}" class="edu-photo-input hidden" />
-              </label>
-            </div>
-          </div>
-        `)
-        .join("");
-
-      // 4. Projects
-      document.getElementById("projects-editor-list").innerHTML = (portfolioData.projects || [])
-        .map((proj, idx) => `
-          <div class="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
-            <div class="flex items-center justify-between">
-              <p class="font-bold text-navy-900">Project #${idx + 1}</p>
-              <button type="button" data-del-list="projects" data-del-idx="${idx}" class="text-rose-600 hover:underline text-[11px] font-semibold cursor-pointer">Remove</button>
-            </div>
-            <div class="grid grid-cols-2 gap-2">
-              <input type="text" data-proj-field="code" data-proj-idx="${idx}" value="${escapeHtml(proj.code)}" placeholder="Project Code" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-              <select data-proj-field="category" data-proj-idx="${idx}" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white">
-                <option value="pwd" ${proj.category === "pwd" ? "selected" : ""}>PWD / GSI</option>
-                <option value="deldot" ${proj.category === "deldot" ? "selected" : ""}>Pennoni / DelDOT</option>
-                <option value="iwm" ${proj.category === "iwm" ? "selected" : ""}>IWM / World Bank</option>
-              </select>
-            </div>
-            <input type="text" data-proj-field="title" data-proj-idx="${idx}" value="${escapeHtml(proj.title)}" placeholder="Project Title" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-            <input type="text" data-proj-field="client" data-proj-idx="${idx}" value="${escapeHtml(proj.client)}" placeholder="Client & Consultant" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-            <input type="text" data-proj-field="scope" data-proj-idx="${idx}" value="${escapeHtml(proj.scope)}" placeholder="Project Scope" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-            <textarea rows="2" data-proj-field="responsibilities" data-proj-idx="${idx}" placeholder="Key Responsibilities" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white">${escapeHtml(proj.responsibilities)}</textarea>
-          </div>
-        `)
-        .join("");
-
-      // 5. Photo Captions & Framing
-      document.getElementById("captions-editor-list").innerHTML = (portfolioData.gallery || [])
-        .map((item, idx) => {
-          const posX = typeof item.posX === "number" ? item.posX : 50;
-          const posY = typeof item.posY === "number" ? item.posY : 50;
-          const zoom = typeof item.zoom === "number" ? item.zoom : 1;
-          return `
-          <div class="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
-            <div class="flex items-center justify-between">
-              <p class="font-bold text-navy-900">Photo #${idx + 1}</p>
-              <span class="text-[10px] text-slate-500">Frame: X ${posX}% • Y ${posY}% • ${zoom.toFixed(1)}x</span>
-            </div>
-            <input type="text" data-cap-field="title" data-cap-idx="${idx}" value="${escapeHtml(item.title)}" placeholder="Title" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-            <input type="text" data-cap-field="location" data-cap-idx="${idx}" value="${escapeHtml(item.location)}" placeholder="Location" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-            <textarea rows="2" data-cap-field="caption" data-cap-idx="${idx}" placeholder="Caption" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white">${escapeHtml(item.caption)}</textarea>
-            <div class="grid grid-cols-3 gap-2 pt-1">
-              <label class="flex flex-col gap-0.5">
-                <span class="text-[10px] text-slate-600 font-semibold">Horizontal (${posX}%)</span>
-                <input type="range" min="0" max="100" value="${posX}" data-cap-field="posX" data-cap-idx="${idx}" class="accent-water-700 cursor-pointer" />
-              </label>
-              <label class="flex flex-col gap-0.5">
-                <span class="text-[10px] text-slate-600 font-semibold">Vertical (${posY}%)</span>
-                <input type="range" min="0" max="100" value="${posY}" data-cap-field="posY" data-cap-idx="${idx}" class="accent-water-700 cursor-pointer" />
-              </label>
-              <label class="flex flex-col gap-0.5">
-                <span class="text-[10px] text-slate-600 font-semibold">Zoom (${zoom.toFixed(1)}x)</span>
-                <input type="range" min="1" max="2.2" step="0.05" value="${zoom}" data-cap-field="zoom" data-cap-idx="${idx}" class="accent-water-700 cursor-pointer" />
-              </label>
-            </div>
-          </div>
-        `;
-        })
-        .join("");
-
-      // 6. Publications
-      document.getElementById("publications-editor-list").innerHTML = (portfolioData.publications || [])
-        .map((pub, idx) => `
-          <div class="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
-            <div class="flex items-center justify-between">
-              <p class="font-bold text-navy-900">Publication #${idx + 1}</p>
-              <button type="button" data-del-list="publications" data-del-idx="${idx}" class="text-rose-600 hover:underline text-[11px] font-semibold cursor-pointer">Remove</button>
-            </div>
-            <div class="grid grid-cols-2 gap-2">
-              <input type="text" data-pub-field="type" data-pub-idx="${idx}" value="${escapeHtml(pub.type)}" placeholder="Type (e.g. Journal Article)" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-              <input type="text" data-pub-field="year" data-pub-idx="${idx}" value="${escapeHtml(pub.year)}" placeholder="Year" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-            </div>
-            <input type="text" data-pub-field="title" data-pub-idx="${idx}" value="${escapeHtml(pub.title)}" placeholder="Title" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-            <input type="text" data-pub-field="authors" data-pub-idx="${idx}" value="${escapeHtml(pub.authors)}" placeholder="Authors" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-            <input type="text" data-pub-field="venue" data-pub-idx="${idx}" value="${escapeHtml(pub.venue)}" placeholder="Journal / Conference Venue" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-          </div>
-        `)
-        .join("");
-
-      // 7. Awards
-      document.getElementById("awards-editor-list").innerHTML = (portfolioData.awards || [])
-        .map((aw, idx) => `
-          <div class="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
-            <div class="flex items-center justify-between">
-              <p class="font-bold text-navy-900">Award #${idx + 1}</p>
-              <button type="button" data-del-list="awards" data-del-idx="${idx}" class="text-rose-600 hover:underline text-[11px] font-semibold cursor-pointer">Remove</button>
-            </div>
-            <input type="text" data-aw-field="title" data-aw-idx="${idx}" value="${escapeHtml(aw.title)}" placeholder="Award Title" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-            <div class="grid grid-cols-2 gap-2">
-              <input type="text" data-aw-field="issuer" data-aw-idx="${idx}" value="${escapeHtml(aw.issuer)}" placeholder="Issuer" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-              <input type="text" data-aw-field="year" data-aw-idx="${idx}" value="${escapeHtml(aw.year)}" placeholder="Year" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-            </div>
-            <textarea rows="2" data-aw-field="detail" data-aw-idx="${idx}" placeholder="Details" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white">${escapeHtml(aw.detail)}</textarea>
-          </div>
-        `)
-        .join("");
-
-      // 8. Credentials
-      document.getElementById("licenses-editor-list").innerHTML = (portfolioData.licenses || [])
-        .map((lic, idx) => `
-          <div class="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
-            <div class="flex items-center justify-between">
-              <p class="font-bold text-navy-900">License #${idx + 1}</p>
-              <button type="button" data-del-list="licenses" data-del-idx="${idx}" class="text-rose-600 hover:underline text-[11px] font-semibold cursor-pointer">Remove</button>
-            </div>
-            <input type="text" data-lic-field="title" data-lic-idx="${idx}" value="${escapeHtml(lic.title)}" placeholder="License / Certification Title" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-            <div class="grid grid-cols-3 gap-2">
-              <input type="text" data-lic-field="issuer" data-lic-idx="${idx}" value="${escapeHtml(lic.issuer)}" placeholder="Issuer" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-              <input type="text" data-lic-field="id" data-lic-idx="${idx}" value="${escapeHtml(lic.id)}" placeholder="Credential ID" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-              <input type="text" data-lic-field="badge" data-lic-idx="${idx}" value="${escapeHtml(lic.badge)}" placeholder="Badge" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-            </div>
-          </div>
-        `)
-        .join("");
-      document.getElementById("cust-trainings").value = (portfolioData.trainings || []).join("\n");
-      document.getElementById("cust-memberships").value = (portfolioData.memberships || []).join("\n");
-
-      // 9. Skills
-      document.getElementById("skills-editor-list").innerHTML = (portfolioData.skills || [])
-        .map((grp, idx) => `
-          <div class="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
-            <div class="flex items-center justify-between">
-              <p class="font-bold text-navy-900">Skill Category #${idx + 1}</p>
-              <button type="button" data-del-list="skills" data-del-idx="${idx}" class="text-rose-600 hover:underline text-[11px] font-semibold cursor-pointer">Remove</button>
-            </div>
-            <input type="text" data-skill-field="category" data-skill-idx="${idx}" value="${escapeHtml(grp.category)}" placeholder="Category Name" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white" />
-            <textarea rows="2" data-skill-field="items" data-skill-idx="${idx}" placeholder="Comma-separated tools" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white">${escapeHtml((grp.items || []).join(", "))}</textarea>
-          </div>
-        `)
-        .join("");
-
-      // 10. Contact
-      document.getElementById("cust-office-email").value = portfolioData.officeEmail || "";
-      document.getElementById("cust-email").value = portfolioData.email || "";
-      document.getElementById("cust-linkedin").value = portfolioData.linkedin || "";
-      document.getElementById("cust-address").value = portfolioData.address || "";
-      document.getElementById("cust-contact-note").value = portfolioData.contactNote || "";
-    }
-
-    function applyCustomizerForm() {
-      // 1. Profile & About
-      portfolioData.name = document.getElementById("cust-name").value.trim() || DEFAULT_PORTFOLIO_DATA.name;
-      portfolioData.role = document.getElementById("cust-role").value.trim() || DEFAULT_PORTFOLIO_DATA.role;
-      portfolioData.org = document.getElementById("cust-org").value.trim() || DEFAULT_PORTFOLIO_DATA.org;
-      portfolioData.location = document.getElementById("cust-location").value.trim() || DEFAULT_PORTFOLIO_DATA.location;
-
-      const rawBio = document.getElementById("cust-bio").value.trim();
-      portfolioData.bio = rawBio
-        ? rawBio.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean)
-        : DEFAULT_PORTFOLIO_DATA.bio;
-
-      const rawAreas = document.getElementById("cust-research-areas").value.trim();
-      portfolioData.researchAreas = rawAreas
-        ? rawAreas.split("\n").map(s => s.trim()).filter(Boolean)
-        : [];
-
-      // 2. Experience
-      document.querySelectorAll("[data-exp-field]").forEach(el => {
-        const idx = Number(el.getAttribute("data-exp-idx"));
-        const field = el.getAttribute("data-exp-field");
-        if (!portfolioData.experience[idx]) return;
-        if (field === "bullets") {
-          portfolioData.experience[idx].bullets = el.value.split("\n").map(b => b.trim()).filter(Boolean);
-        } else {
-          portfolioData.experience[idx][field] = el.value.trim();
-        }
-      });
-
-      // 3. Education
-      document.querySelectorAll("[data-edu-field]").forEach(el => {
-        const idx = Number(el.getAttribute("data-edu-idx"));
-        const field = el.getAttribute("data-edu-field");
-        if (portfolioData.education[idx]) {
-          portfolioData.education[idx][field] = el.value.trim();
-        }
-      });
-
-      // 4. Projects
-      document.querySelectorAll("[data-proj-field]").forEach(el => {
-        const idx = Number(el.getAttribute("data-proj-idx"));
-        const field = el.getAttribute("data-proj-field");
-        if (portfolioData.projects[idx]) {
-          portfolioData.projects[idx][field] = el.value.trim();
-        }
-      });
-
-      // 5. Captions & Framing
-      document.querySelectorAll("[data-cap-field]").forEach(el => {
-        const idx = Number(el.getAttribute("data-cap-idx"));
-        const field = el.getAttribute("data-cap-field");
-        if (!portfolioData.gallery[idx]) return;
-        if (field === "posX" || field === "posY" || field === "zoom") {
-          portfolioData.gallery[idx][field] = Number(el.value);
-        } else {
-          portfolioData.gallery[idx][field] = el.value.trim();
-        }
-      });
-
-      // 6. Publications
-      document.querySelectorAll("[data-pub-field]").forEach(el => {
-        const idx = Number(el.getAttribute("data-pub-idx"));
-        const field = el.getAttribute("data-pub-field");
-        if (portfolioData.publications[idx]) {
-          portfolioData.publications[idx][field] = el.value.trim();
-        }
-      });
-
-      // 7. Awards
-      document.querySelectorAll("[data-aw-field]").forEach(el => {
-        const idx = Number(el.getAttribute("data-aw-idx"));
-        const field = el.getAttribute("data-aw-field");
-        if (portfolioData.awards[idx]) {
-          portfolioData.awards[idx][field] = el.value.trim();
-        }
-      });
-
-      // 8. Credentials
-      document.querySelectorAll("[data-lic-field]").forEach(el => {
-        const idx = Number(el.getAttribute("data-lic-idx"));
-        const field = el.getAttribute("data-lic-field");
-        if (portfolioData.licenses[idx]) {
-          portfolioData.licenses[idx][field] = el.value.trim();
-        }
-      });
-      portfolioData.trainings = document.getElementById("cust-trainings").value.split("\n").map(s => s.trim()).filter(Boolean);
-      portfolioData.memberships = document.getElementById("cust-memberships").value.split("\n").map(s => s.trim()).filter(Boolean);
-
-      // 9. Skills
-      document.querySelectorAll("[data-skill-field]").forEach(el => {
-        const idx = Number(el.getAttribute("data-skill-idx"));
-        const field = el.getAttribute("data-skill-field");
-        if (!portfolioData.skills[idx]) return;
-        if (field === "items") {
-          portfolioData.skills[idx].items = el.value.split(",").map(s => s.trim()).filter(Boolean);
-        } else {
-          portfolioData.skills[idx][field] = el.value.trim();
-        }
-      });
-
-      // 10. Contact
-      portfolioData.officeEmail = document.getElementById("cust-office-email").value.trim() || DEFAULT_PORTFOLIO_DATA.officeEmail;
-      portfolioData.email = document.getElementById("cust-email").value.trim() || DEFAULT_PORTFOLIO_DATA.email;
-      portfolioData.linkedin = document.getElementById("cust-linkedin").value.trim() || DEFAULT_PORTFOLIO_DATA.linkedin;
-      portfolioData.address = document.getElementById("cust-address").value.trim() || DEFAULT_PORTFOLIO_DATA.address;
-      portfolioData.contactNote = document.getElementById("cust-contact-note").value.trim() || DEFAULT_PORTFOLIO_DATA.contactNote;
-
-      savePortfolioData();
-      renderPortfolio();
-    }
-
-    function openCustomizer() {
-      populateCustomizerForm();
-      document.getElementById("customizer-backdrop").classList.remove("hidden");
-      document.getElementById("customizer-drawer").classList.remove("translate-x-full");
-    }
-
-    function closeCustomizer() {
-      document.getElementById("customizer-drawer").classList.add("translate-x-full");
-      document.getElementById("customizer-backdrop").classList.add("hidden");
-    }
-
-    function readFileAsDataUrl(file) {
-      return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = reject;
-        reader.readAsDataURL(file);
-      });
-    }
-
-    function exportStandaloneHtml() {
-      try {
-        const drawer = document.getElementById("customizer-drawer");
-        if (drawer && !drawer.classList.contains("translate-x-full")) {
-          applyCustomizerForm();
-        }
-
-        const clone = document.documentElement.cloneNode(true);
-        clone.querySelectorAll(".no-print, #customizer-drawer, #customizer-backdrop, #toast-banner").forEach(el => el.remove());
-
-        // Snapshot Tailwind's compiled runtime CSS so Google Sites embeds preserve exact layout
-        let compiledCss = "";
-        document.querySelectorAll("head style").forEach(styleEl => {
-          compiledCss += styleEl.textContent + "\n";
-        });
-        const cloneHead = clone.querySelector("head");
-        if (cloneHead && compiledCss.trim()) {
-          cloneHead.querySelectorAll('script[src*="cdn.tailwindcss.com"]').forEach(s => s.remove());
-          const inlineStyle = document.createElement("style");
-          inlineStyle.setAttribute("data-inlined-tailwind", "true");
-          inlineStyle.textContent = compiledCss;
-          cloneHead.appendChild(inlineStyle);
-        }
-
-        // Bake current portfolioData state into the exported script
-        const scripts = clone.querySelectorAll("script");
-        const lastScript = scripts[scripts.length - 1];
-        if (lastScript) {
-          const serialized = JSON.stringify(portfolioData);
-          lastScript.textContent = lastScript.textContent.replace(
-            /let portfolioData = loadPortfolioData\(\);/,
-            `let portfolioData = ${serialized};`
-          );
-        }
-
-        const htmlContent = "<!DOCTYPE html>\n" + clone.outerHTML;
-        const blob = new Blob([htmlContent], { type: "text/html;charset=utf-8" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = "Mahmid_Saminur_Rahman_Portfolio.html";
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-        showToast("Exported standalone HTML with locked layout for Google Sites!");
-      } catch (err) {
-        showToast("Could not export HTML: " + err.message, true);
-      }
-    }
-
     document.addEventListener("DOMContentLoaded", () => {
       renderPortfolio();
 
@@ -3381,177 +2877,12 @@
       // Publication Search
       document.getElementById("pub-search")?.addEventListener("input", renderPublications);
 
-      // Gallery Click Delegation (Lightbox, Move/Frame Toggle & Set as Portrait)
+      // Open gallery images in the lightbox.
       document.getElementById("gallery-grid")?.addEventListener("click", e => {
-        const frameToggle = e.target.closest(".toggle-frame-btn");
-        if (frameToggle) {
-          const idx = Number(frameToggle.getAttribute("data-toggle-frame-idx"));
-          activeFrameEditorIdx = activeFrameEditorIdx === idx ? null : idx;
-          renderGallery();
-          return;
-        }
-        const resetFrameBtn = e.target.closest(".reset-frame-btn");
-        if (resetFrameBtn) {
-          const idx = Number(resetFrameBtn.getAttribute("data-reset-frame-idx"));
-          if (portfolioData.gallery[idx]) {
-            portfolioData.gallery[idx].posX = 50;
-            portfolioData.gallery[idx].posY = 50;
-            portfolioData.gallery[idx].zoom = 1;
-            savePortfolioData();
-            renderGallery();
-          }
-          return;
-        }
         const trigger = e.target.closest(".gallery-open-trigger");
         if (trigger) {
           openLightbox(Number(trigger.getAttribute("data-lightbox-idx")));
-          return;
         }
-        const portraitBtn = e.target.closest(".set-portrait-btn");
-        if (portraitBtn) {
-          const idx = Number(portraitBtn.getAttribute("data-set-portrait-idx"));
-          if (portfolioData.gallery[idx]?.imageData) {
-            portfolioData.avatarData = portfolioData.gallery[idx].imageData;
-            savePortfolioData();
-            renderPortfolio();
-            showToast("Executive portrait updated!");
-          }
-        }
-      });
-
-      // Live Framing Sliders on Gallery Cards
-      document.getElementById("gallery-grid")?.addEventListener("input", e => {
-        if (!e.target.classList.contains("gal-frame-slider")) return;
-        const idx = Number(e.target.getAttribute("data-frame-idx"));
-        const axis = e.target.getAttribute("data-frame-axis");
-        const val = Number(e.target.value);
-        const item = portfolioData.gallery[idx];
-        if (!item) return;
-
-        item[axis] = val;
-        const posX = typeof item.posX === "number" ? item.posX : 50;
-        const posY = typeof item.posY === "number" ? item.posY : 50;
-        const zoom = typeof item.zoom === "number" ? item.zoom : 1;
-
-        const imgEl = document.getElementById(`gal-thumb-img-${idx}`);
-        if (imgEl) {
-          imgEl.style.objectPosition = `${posX}% ${posY}%`;
-          imgEl.style.transform = `scale(${zoom})`;
-          imgEl.style.transformOrigin = `${posX}% ${posY}%`;
-        }
-        const labelX = document.getElementById(`frame-val-x-${idx}`);
-        const labelY = document.getElementById(`frame-val-y-${idx}`);
-        const labelZ = document.getElementById(`frame-val-z-${idx}`);
-        if (labelX) labelX.textContent = `${posX}%`;
-        if (labelY) labelY.textContent = `${posY}%`;
-        if (labelZ) labelZ.textContent = `${zoom.toFixed(1)}x`;
-        savePortfolioData();
-      });
-
-      // Drag-to-Pan Thumbnail Framing on Gallery Cards
-      let dragState = null;
-      document.getElementById("gallery-grid")?.addEventListener("pointerdown", e => {
-        const surface = e.target.closest(".gal-drag-surface");
-        if (!surface || activeFrameEditorIdx === null) return;
-        const item = portfolioData.gallery[activeFrameEditorIdx];
-        if (!item || !item.imageData) return;
-
-        dragState = {
-          idx: activeFrameEditorIdx,
-          startX: e.clientX,
-          startY: e.clientY,
-          origPosX: typeof item.posX === "number" ? item.posX : 50,
-          origPosY: typeof item.posY === "number" ? item.posY : 50,
-          rect: surface.getBoundingClientRect()
-        };
-        surface.setPointerCapture(e.pointerId);
-      });
-
-      document.getElementById("gallery-grid")?.addEventListener("pointermove", e => {
-        if (!dragState) return;
-        const item = portfolioData.gallery[dragState.idx];
-        if (!item) return;
-
-        const dxPct = ((e.clientX - dragState.startX) / Math.max(dragState.rect.width, 1)) * 100;
-        const dyPct = ((e.clientY - dragState.startY) / Math.max(dragState.rect.height, 1)) * 100;
-        const nextX = Math.max(0, Math.min(100, Math.round(dragState.origPosX - dxPct)));
-        const nextY = Math.max(0, Math.min(100, Math.round(dragState.origPosY - dyPct)));
-
-        item.posX = nextX;
-        item.posY = nextY;
-
-        const imgEl = document.getElementById(`gal-thumb-img-${dragState.idx}`);
-        if (imgEl) {
-          imgEl.style.objectPosition = `${nextX}% ${nextY}%`;
-          imgEl.style.transformOrigin = `${nextX}% ${nextY}%`;
-        }
-        const sliderX = document.querySelector(`.gal-frame-slider[data-frame-idx="${dragState.idx}"][data-frame-axis="posX"]`);
-        const sliderY = document.querySelector(`.gal-frame-slider[data-frame-idx="${dragState.idx}"][data-frame-axis="posY"]`);
-        const labelX = document.getElementById(`frame-val-x-${dragState.idx}`);
-        const labelY = document.getElementById(`frame-val-y-${dragState.idx}`);
-        if (sliderX) sliderX.value = nextX;
-        if (sliderY) sliderY.value = nextY;
-        if (labelX) labelX.textContent = `${nextX}%`;
-        if (labelY) labelY.textContent = `${nextY}%`;
-      });
-
-      document.getElementById("gallery-grid")?.addEventListener("pointerup", () => {
-        if (!dragState) return;
-        dragState = null;
-        savePortfolioData();
-      });
-
-      // Single Gallery Photo Upload
-      document.getElementById("gallery-grid")?.addEventListener("change", async e => {
-        if (!e.target.classList.contains("single-gal-input")) return;
-        const idx = Number(e.target.getAttribute("data-single-gal-idx"));
-        const file = e.target.files?.[0];
-        if (!file) return;
-        const dataUrl = await readFileAsDataUrl(file);
-        portfolioData.gallery[idx].imageData = dataUrl;
-        savePortfolioData();
-        renderGallery();
-        showToast("Photo attached to gallery!");
-      });
-
-      // Bulk Multi-Select Gallery Upload
-      document.getElementById("bulk-gallery-input")?.addEventListener("change", async e => {
-        const files = Array.from(e.target.files || []);
-        if (!files.length) return;
-        let matched = 0;
-        for (const file of files) {
-          const dataUrl = await readFileAsDataUrl(file);
-          const lower = file.name.toLowerCase();
-          const targetIdx = portfolioData.gallery.findIndex(g =>
-            lower.includes(g.fileHint.toLowerCase())
-          );
-          if (targetIdx !== -1) {
-            portfolioData.gallery[targetIdx].imageData = dataUrl;
-            if (lower.includes("image (94)")) {
-              portfolioData.avatarData = dataUrl;
-            }
-            matched++;
-          } else {
-            const emptyIdx = portfolioData.gallery.findIndex(g => !g.imageData);
-            if (emptyIdx !== -1) {
-              portfolioData.gallery[emptyIdx].imageData = dataUrl;
-              matched++;
-            }
-          }
-        }
-        savePortfolioData();
-        renderPortfolio();
-        showToast(`Attached ${matched} photo(s) to your portfolio!`);
-      });
-
-      // Quick Executive Portrait Upload
-      document.getElementById("quick-avatar-input")?.addEventListener("change", async e => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-        portfolioData.avatarData = await readFileAsDataUrl(file);
-        savePortfolioData();
-        renderPortfolio();
-        showToast("Executive headshot updated!");
       });
 
       // Lightbox Controls
@@ -3568,113 +2899,6 @@
         if (e.key === "ArrowLeft") openLightbox(currentLightboxIndex - 1);
         if (e.key === "ArrowRight") openLightbox(currentLightboxIndex + 1);
       });
-
-      // Customizer Drawer Controls
-      document.getElementById("open-customizer-btn")?.addEventListener("click", openCustomizer);
-      document.getElementById("close-customizer-btn")?.addEventListener("click", closeCustomizer);
-      document.getElementById("customizer-backdrop")?.addEventListener("click", closeCustomizer);
-
-      document.querySelectorAll(".cust-tab-btn").forEach(tabBtn => {
-        tabBtn.addEventListener("click", () => {
-          const target = tabBtn.getAttribute("data-cust-tab");
-          document.querySelectorAll(".cust-tab-btn").forEach(b => {
-            b.className = "cust-tab-btn py-2.5 px-3 border-b-2 border-transparent text-slate-500 hover:text-slate-800 whitespace-nowrap cursor-pointer";
-          });
-          tabBtn.className = "cust-tab-btn py-2.5 px-3 border-b-2 border-navy-900 text-navy-900 whitespace-nowrap cursor-pointer";
-
-          document.querySelectorAll(".cust-panel").forEach(panel => {
-            panel.classList.toggle("hidden", panel.id !== `cust-panel-${target}`);
-          });
-        });
-      });
-
-      // Delegated Education Logo & Campus Photo Uploads (works both on page cards & inside Customizer)
-      document.addEventListener("change", async e => {
-        if (!e.target.classList.contains("edu-photo-input")) return;
-        const idx = Number(e.target.getAttribute("data-edu-idx"));
-        const photoType = e.target.getAttribute("data-edu-photo-type");
-        const file = e.target.files?.[0];
-        if (!file || !portfolioData.education[idx]) return;
-        const dataUrl = await readFileAsDataUrl(file);
-        portfolioData.education[idx][photoType] = dataUrl;
-        savePortfolioData();
-        renderEducation();
-        populateCustomizerForm();
-        showToast(photoType === "logoData" ? "University logo uploaded!" : "Campus photo uploaded!");
-      });
-
-      // Delegated Item Deletion inside Customizer
-      document.getElementById("customizer-drawer")?.addEventListener("click", e => {
-        const delBtn = e.target.closest("[data-del-list]");
-        if (!delBtn) return;
-        const listKey = delBtn.getAttribute("data-del-list");
-        const idx = Number(delBtn.getAttribute("data-del-idx"));
-        if (Array.isArray(portfolioData[listKey])) {
-          portfolioData[listKey].splice(idx, 1);
-          populateCustomizerForm();
-          renderPortfolio();
-          savePortfolioData();
-          showToast("Item removed.");
-        }
-      });
-
-      // Add New Item Buttons in Customizer
-      document.getElementById("add-exp-btn")?.addEventListener("click", () => {
-        portfolioData.experience.unshift({ role: "New Engineering Role", org: "Organization", location: "City, State", period: "2026 – Present", bullets: ["Key responsibility or achievement."] });
-        populateCustomizerForm();
-      });
-      document.getElementById("add-edu-btn")?.addEventListener("click", () => {
-        portfolioData.education.push({ id: "edu-" + Date.now(), theme: "villanova", institution: "University Name", degree: "Degree Title", certificate: "", period: "Year – Year", location: "City, Country", scholarship: "", bannerTag: "Campus", bannerSub: "Department", logoData: "", campusData: "" });
-        populateCustomizerForm();
-      });
-      document.getElementById("add-proj-btn")?.addEventListener("click", () => {
-        portfolioData.projects.unshift({ category: "pwd", code: "Project", title: "New Engineering Project", client: "Client Name", scope: "Project Scope", responsibilities: "Project responsibilities." });
-        populateCustomizerForm();
-      });
-      document.getElementById("add-pub-btn")?.addEventListener("click", () => {
-        portfolioData.publications.unshift({ type: "Journal Article", year: "2026", title: "Publication Title", authors: "Rahman, M.S.", venue: "Journal or Conference" });
-        populateCustomizerForm();
-      });
-      document.getElementById("add-award-btn")?.addEventListener("click", () => {
-        portfolioData.awards.unshift({ title: "New Honor or Award", issuer: "Issuing Organization", year: "2026", detail: "Award description." });
-        populateCustomizerForm();
-      });
-      document.getElementById("add-lic-btn")?.addEventListener("click", () => {
-        portfolioData.licenses.push({ title: "Certification Name", issuer: "Issuing Body", id: "ID #", badge: "Cert" });
-        populateCustomizerForm();
-      });
-      document.getElementById("add-skill-btn")?.addEventListener("click", () => {
-        portfolioData.skills.push({ category: "New Technical Category", items: ["Tool 1", "Tool 2"] });
-        populateCustomizerForm();
-      });
-
-      document.getElementById("save-customizer-btn")?.addEventListener("click", () => {
-        applyCustomizerForm();
-        closeCustomizer();
-        showToast("All portfolio changes saved!");
-      });
-
-      document.getElementById("reset-captions-btn")?.addEventListener("click", () => {
-        portfolioData.gallery = portfolioData.gallery.map((g, i) => ({
-          ...DEFAULT_GALLERY_ITEMS[i],
-          imageData: g.imageData || ""
-        }));
-        populateCustomizerForm();
-        savePortfolioData();
-        renderGallery();
-        showToast("Photo captions restored to defaults.");
-      });
-
-      document.getElementById("reset-all-btn")?.addEventListener("click", () => {
-        localStorage.removeItem(STORAGE_KEY);
-        portfolioData = JSON.parse(JSON.stringify(DEFAULT_PORTFOLIO_DATA));
-        populateCustomizerForm();
-        renderPortfolio();
-        showToast("Portfolio reset to original defaults.");
-      });
-
-      // Export Standalone HTML
-      document.getElementById("export-html-btn")?.addEventListener("click", exportStandaloneHtml);
     });
   </script>
 
