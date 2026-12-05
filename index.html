@@ -1,605 +1,5 @@
 <!DOCTYPE html>
 <html lang="en" class="scroll-smooth"><head>
-      <script>
-        (function() {
-          if (window.__atariInitRender) {
-            window.__atariInitRender(false);
-            return;
-          }
-          var isLiquid = false;
-          var guardsInstalled = false;
-          var LOCAL_DOWNLOAD_URL_RE = /^(?:blob|data):/i;
-          var PROTOCOL_RELATIVE_RE = /^[\/\\]{2}/;
-          var FORBIDDEN_TAG_RE = /^(?:iframe|frame|object|embed)$/i;
-          var XLINK_NS = 'http://www.w3.org/1999/xlink';
-          var origPreventDefault = Event.prototype.preventDefault;
-          var origStopPropagation = Event.prototype.stopPropagation;
-          var origStopImmediatePropagation =
-              Event.prototype.stopImmediatePropagation;
-          var origAddEventListener = EventTarget.prototype.addEventListener;
-          var origRemoveEventListener =
-              EventTarget.prototype.removeEventListener;
-          var origWindowStop = window.stop ? window.stop.bind(window) : null;
-          var origElementRemove = Element.prototype.remove;
-          var origGetAttribute = Element.prototype.getAttribute;
-          var origGetAttributeNS = Element.prototype.getAttributeNS;
-          var origHasAttribute = Element.prototype.hasAttribute;
-          var origHasAttributeNS = Element.prototype.hasAttributeNS;
-          var origSetAttribute = Element.prototype.setAttribute;
-          var origSetAttributeNS = Element.prototype.setAttributeNS;
-          var origSetAttributeNode = Element.prototype.setAttributeNode;
-          var origSetAttributeNodeNS = Element.prototype.setAttributeNodeNS;
-          var origRemoveAttribute = Element.prototype.removeAttribute;
-          var origRemoveAttributeNS = Element.prototype.removeAttributeNS;
-          var origComposedPath = Event.prototype.composedPath;
-          var origCreateElement = Document.prototype.createElement;
-          var origCreateElementNS = Document.prototype.createElementNS;
-          var validatingEvents =
-              typeof WeakSet !== 'undefined' ? new WeakSet() : null;
-          var activeDeferredListeners = null;
-          var inProgrammaticClick = 0;
-
-          function isLinkElement(el) {
-            var tag = el && el.tagName && el.tagName.toLowerCase();
-            return tag === 'a' || tag === 'area';
-          }
-
-          function hasLinkHref(link) {
-            return origHasAttribute.call(link, 'href') ||
-                origHasAttributeNS.call(link, XLINK_NS, 'href');
-          }
-
-          // Returns the href of an HTML or SVG link, which may only have the
-          // legacy xlink:href attribute.
-          function getLinkHref(link) {
-            return origGetAttribute.call(link, 'href') ||
-                origGetAttributeNS.call(link, XLINK_NS, 'href');
-          }
-
-          function removeLinkHref(link) {
-            origRemoveAttribute.call(link, 'href');
-            origRemoveAttributeNS.call(link, XLINK_NS, 'href');
-          }
-
-          // Returns whether the link downloads a file that the app created,
-          // which doesn't send data to other sites.
-          function isLocalDownloadLink(link, href) {
-            return origHasAttribute.call(link, 'download') &&
-                LOCAL_DOWNLOAD_URL_RE.test(href);
-          }
-
-          function isRefreshValue(val) {
-            return String(val || '').trim().toLowerCase() === 'refresh';
-          }
-
-          function purgeMetaRefresh(root) {
-            if (!root || !root.querySelectorAll) return;
-            var metas = root.querySelectorAll('meta[http-equiv]');
-            for (var i = 0; i < metas.length; i++) {
-              if (isRefreshValue(
-                  origGetAttribute.call(metas[i], 'http-equiv'))) {
-                origElementRemove.call(metas[i]);
-              }
-            }
-            var frames = root.querySelectorAll('iframe, frame, object, embed');
-            for (var j = 0; j < frames.length; j++) {
-              origElementRemove.call(frames[j]);
-            }
-          }
-
-          function getParentOrHost(node) {
-            if (!node) return null;
-            if (node.parentElement) return node.parentElement;
-            var parent = node.parentNode;
-            return parent && parent.host ? parent.host : null;
-          }
-
-          function findLinkFromNode(startNode, requireHref) {
-            var el = startNode;
-            while (el && el !== document) {
-              if (isLinkElement(el) && (!requireHref || hasLinkHref(el))) {
-                return el;
-              }
-              el = getParentOrHost(el);
-            }
-            return null;
-          }
-
-          function findLinkFromEvent(e) {
-            if (origComposedPath) {
-              try {
-                var path = origComposedPath.call(e);
-                for (var i = 0; i < path.length; i++) {
-                  var node = path[i];
-                  if (isLinkElement(node) && hasLinkHref(node)) {
-                    return node;
-                  }
-                }
-              } catch (err) {}
-            }
-            return findLinkFromNode(e.target, true);
-          }
-
-          // Keeps the app from opening popups, navigating its frame, and
-          // adding meta refresh tags. document.open() keeps the window, its
-          // prototypes, and the document, so these are installed once per
-          // frame rather than on every render.
-          function installNavigationGuards() {
-            try {
-              Object.defineProperty(window, 'open', {
-                value: function() {
-                  return null;
-                },
-                writable: false,
-                configurable: false
-              });
-            } catch (err) {
-              window.open = function() {
-                return null;
-              };
-            }
-            if (window.navigation && window.navigation.addEventListener) {
-              origAddEventListener.call(
-                  window.navigation, 'navigate', function(e) {
-                    if (!e.cancelable || e.destination.sameDocument) return;
-                    if (e.downloadRequest !== null &&
-                        LOCAL_DOWNLOAD_URL_RE.test(e.destination.url)) {
-                      return;
-                    }
-                    origPreventDefault.call(e);
-                  }, true);
-            }
-            var iframeWinDesc = typeof HTMLIFrameElement !== 'undefined' &&
-                Object.getOwnPropertyDescriptor(
-                    HTMLIFrameElement.prototype, 'contentWindow');
-            if (iframeWinDesc && iframeWinDesc.get) {
-              Object.defineProperty(
-                  HTMLIFrameElement.prototype, 'contentWindow', {
-                    get: function() {
-                      return null;
-                    },
-                    configurable: false,
-                    enumerable: true
-                  });
-            }
-            var iframeDocDesc = typeof HTMLIFrameElement !== 'undefined' &&
-                Object.getOwnPropertyDescriptor(
-                    HTMLIFrameElement.prototype, 'contentDocument');
-            if (iframeDocDesc && iframeDocDesc.get) {
-              Object.defineProperty(
-                  HTMLIFrameElement.prototype, 'contentDocument', {
-                    get: function() {
-                      return null;
-                    },
-                    configurable: false,
-                    enumerable: true
-                  });
-            }
-            Document.prototype.createElement = function(tagName, options) {
-              if (FORBIDDEN_TAG_RE.test(String(tagName || ''))) {
-                return origCreateElement.call(this, 'div', options);
-              }
-              return origCreateElement.apply(this, arguments);
-            };
-            if (origCreateElementNS) {
-              Document.prototype.createElementNS = function(ns, qName, opts) {
-                var local = String(qName || '').split(':').pop();
-                if (FORBIDDEN_TAG_RE.test(local)) {
-                  return origCreateElement.call(this, 'div');
-                }
-                return origCreateElementNS.apply(this, arguments);
-              };
-            }
-            var origClick = HTMLElement.prototype.click;
-            HTMLElement.prototype.click = function() {
-              var link = findLinkFromNode(this, true);
-              if (link) {
-                var clickHref = (getLinkHref(link) || '').trim();
-                if (!clickHref.startsWith('#') &&
-                    !isLocalDownloadLink(link, clickHref)) {
-                  return;
-                }
-              }
-              inProgrammaticClick++;
-              try {
-                return origClick.apply(this, arguments);
-              } finally {
-                inProgrammaticClick--;
-              }
-            };
-            function isMetaRefreshAttr(el, name, value) {
-              return el && el.tagName &&
-                  el.tagName.toLowerCase() === 'meta' &&
-                  String(name || '').trim().toLowerCase() === 'http-equiv' &&
-                  isRefreshValue(value);
-            }
-            function validateIfActiveLink(el) {
-              if (!activeDeferredListeners || !isLinkElement(el) ||
-                  !hasLinkHref(el)) {
-                return;
-              }
-              var curHref = (getLinkHref(el) || '').trim();
-              if (!curHref.startsWith('#')) {
-                handleLiquidExternalLink(
-                    activeDeferredListeners.event, el, curHref,
-                    activeDeferredListeners.programmatic);
-              }
-            }
-            Element.prototype.setAttribute = function(name, value) {
-              if (isMetaRefreshAttr(this, name, value)) {
-                origElementRemove.call(this);
-                return;
-              }
-              var res = origSetAttribute.apply(this, arguments);
-              if (String(name || '').toLowerCase() === 'href') {
-                validateIfActiveLink(this);
-              }
-              return res;
-            };
-            if (origSetAttributeNS) {
-              Element.prototype.setAttributeNS = function(ns, name, value) {
-                var local = String(name || '');
-                if (local.includes(':')) local = local.split(':').pop();
-                if (isMetaRefreshAttr(this, local, value)) {
-                  origElementRemove.call(this);
-                  return;
-                }
-                var res = origSetAttributeNS.apply(this, arguments);
-                if (local.toLowerCase() === 'href') {
-                  validateIfActiveLink(this);
-                }
-                return res;
-              };
-            }
-            if (origSetAttributeNode) {
-              Element.prototype.setAttributeNode = function(attr) {
-                if (attr && isMetaRefreshAttr(this, attr.name, attr.value)) {
-                  origElementRemove.call(this);
-                  return null;
-                }
-                var res = origSetAttributeNode.apply(this, arguments);
-                if (attr && String(attr.name || '').toLowerCase() === 'href') {
-                  validateIfActiveLink(this);
-                }
-                return res;
-              };
-            }
-            if (origSetAttributeNodeNS) {
-              Element.prototype.setAttributeNodeNS = function(attr) {
-                var name = attr && (attr.localName || attr.name);
-                if (attr && isMetaRefreshAttr(this, name, attr.value)) {
-                  origElementRemove.call(this);
-                  return null;
-                }
-                var res = origSetAttributeNodeNS.apply(this, arguments);
-                if (String(name || '').toLowerCase() === 'href') {
-                  validateIfActiveLink(this);
-                }
-                return res;
-              };
-            }
-            function wrapHrefSetter(ctor) {
-              if (!ctor || !ctor.prototype) return;
-              var hrefDesc = Object.getOwnPropertyDescriptor(
-                  ctor.prototype, 'href');
-              if (hrefDesc && hrefDesc.set) {
-                Object.defineProperty(ctor.prototype, 'href', {
-                  get: hrefDesc.get,
-                  set: function(value) {
-                    hrefDesc.set.call(this, value);
-                    validateIfActiveLink(this);
-                  },
-                  configurable: true,
-                  enumerable: true
-                });
-              }
-            }
-            if (typeof HTMLAnchorElement !== 'undefined') {
-              wrapHrefSetter(HTMLAnchorElement);
-            }
-            if (typeof HTMLAreaElement !== 'undefined') {
-              wrapHrefSetter(HTMLAreaElement);
-            }
-            if (typeof HTMLMetaElement !== 'undefined') {
-              var desc = Object.getOwnPropertyDescriptor(
-                  HTMLMetaElement.prototype, 'httpEquiv');
-              if (desc && desc.set) {
-                Object.defineProperty(HTMLMetaElement.prototype, 'httpEquiv', {
-                  get: desc.get,
-                  set: function(value) {
-                    if (isRefreshValue(value)) {
-                      origElementRemove.call(this);
-                      return;
-                    }
-                    desc.set.call(this, value);
-                  },
-                  configurable: true,
-                  enumerable: true
-                });
-              }
-            }
-            Event.prototype.stopPropagation = function() {
-              if (validatingEvents && validatingEvents.has(this)) {
-                return;
-              }
-              return origStopPropagation.apply(this, arguments);
-            };
-            Event.prototype.stopImmediatePropagation = function() {
-              if (validatingEvents && validatingEvents.has(this)) {
-                return;
-              }
-              return origStopImmediatePropagation.apply(this, arguments);
-            };
-            var cancelBubbleDesc = Object.getOwnPropertyDescriptor(
-                Event.prototype, 'cancelBubble');
-            if (cancelBubbleDesc && cancelBubbleDesc.set) {
-              Object.defineProperty(Event.prototype, 'cancelBubble', {
-                get: cancelBubbleDesc.get,
-                set: function(val) {
-                  if (val && validatingEvents && validatingEvents.has(this)) {
-                    return;
-                  }
-                  cancelBubbleDesc.set.call(this, val);
-                },
-                configurable: true,
-                enumerable: true
-              });
-            }
-            function wrapAddEventListener(origFn) {
-              return function(type, listener, options) {
-                var res = origFn.apply(this, arguments);
-                if (activeDeferredListeners &&
-                    type === activeDeferredListeners.type) {
-                  origRemoveEventListener.call(
-                      window, activeDeferredListeners.type,
-                      activeDeferredListeners.fn, false);
-                  origAddEventListener.call(
-                      window, activeDeferredListeners.type,
-                      activeDeferredListeners.fn, false);
-                }
-                return res;
-              };
-            }
-            var origWinAdd = window.addEventListener || origAddEventListener;
-            EventTarget.prototype.addEventListener =
-                wrapAddEventListener(origAddEventListener);
-            if (typeof Window !== 'undefined' && Window.prototype) {
-              try {
-                Window.prototype.addEventListener =
-                    wrapAddEventListener(origWinAdd);
-              } catch (err) {}
-            }
-            try {
-              window.addEventListener = wrapAddEventListener(origWinAdd);
-            } catch (err) {}
-            function observeMutations(target) {
-              if (!target || typeof MutationObserver === 'undefined') return;
-              new MutationObserver(function(mutations) {
-                if (activeDeferredListeners) {
-                  for (var i = 0; i < mutations.length; i++) {
-                    var m = mutations[i];
-                    if (m.type === 'attributes' &&
-                        isLinkElement(m.target) &&
-                        hasLinkHref(m.target)) {
-                      var mHref = (getLinkHref(m.target) || '').trim();
-                      if (!mHref.startsWith('#')) {
-                        handleLiquidExternalLink(
-                            activeDeferredListeners.event, m.target, mHref,
-                            activeDeferredListeners.programmatic);
-                      }
-                    }
-                  }
-                }
-                purgeMetaRefresh(target);
-              }).observe(target, {
-                childList: true,
-                subtree: true,
-                attributes: true,
-                attributeFilter: ['http-equiv', 'href']
-              });
-            }
-            observeMutations(document);
-            if (Element.prototype.attachShadow) {
-              var origAttachShadow = Element.prototype.attachShadow;
-              Element.prototype.attachShadow = function() {
-                var sr = origAttachShadow.apply(this, arguments);
-                observeMutations(sr);
-                return sr;
-              };
-            }
-          }
-
-          // Returns the URL of an absolute or protocol-relative href, or null.
-          function parseAbsoluteUrl(href) {
-            var candidate =
-                PROTOCOL_RELATIVE_RE.test(href) ? 'https:' + href : href;
-            try {
-              return new URL(candidate);
-            } catch (err) {
-              return null;
-            }
-          }
-
-          // Opens the link in a new tab through the Google redirector, which
-          // warns users before they leave for another site.
-          function routeThroughRedirector(link, url) {
-            var redirectUrl = url.href;
-            if (url.origin !== 'https://www.google.com' ||
-                url.pathname !== '/url' ||
-                !url.searchParams.has('q')) {
-              redirectUrl = 'https://www.google.com/url?q=' +
-                  encodeURIComponent(url.href);
-            }
-            origSetAttribute.call(link, 'href', redirectUrl);
-            origRemoveAttributeNS.call(link, XLINK_NS, 'href');
-            origSetAttribute.call(link, 'target', '_blank');
-            origSetAttribute.call(link, 'rel', 'noopener noreferrer');
-          }
-
-          // Lets Liquid App links open web pages only through the redirector,
-          // and blocks links with other protocols, such as javascript:.
-          // Context menu events rewrite or remove the link attribute so that
-          // "Open link in new tab" also goes through the redirector or is
-          // disabled.
-          function handleLiquidExternalLink(e, link, href, programmatic) {
-            if (isLocalDownloadLink(link, href)) return;
-            if (programmatic || inProgrammaticClick > 0) {
-              removeLinkHref(link);
-              origPreventDefault.call(e);
-              origStopPropagation.call(e);
-              return;
-            }
-            var url = parseAbsoluteUrl(href);
-            var protocol = url ? url.protocol : '';
-            if (protocol === 'http:' || protocol === 'https:') {
-              routeThroughRedirector(link, url);
-            } else if (protocol !== 'mailto:' && protocol !== 'tel:') {
-              if (e.type === 'contextmenu') {
-                removeLinkHref(link);
-              } else {
-                origPreventDefault.call(e);
-                origStopPropagation.call(e);
-              }
-            }
-          }
-
-          function validateLiquidLinkAfterBubble(e, anchor, programmatic) {
-            if (validatingEvents) {
-              validatingEvents.add(e);
-            }
-            var state = {
-              type: e.type,
-              fn: onBubble,
-              event: e,
-              programmatic: programmatic
-            };
-            activeDeferredListeners = state;
-            function checkTarget(ev) {
-              var targetLink = anchor || findLinkFromEvent(ev);
-              if (!targetLink || !hasLinkHref(targetLink)) return;
-              var latestHref = (getLinkHref(targetLink) || '').trim();
-              if (!latestHref.startsWith('#')) {
-                handleLiquidExternalLink(
-                    ev, targetLink, latestHref, programmatic);
-              }
-            }
-            Promise.resolve().then(function() {
-              checkTarget(e);
-              if (activeDeferredListeners === state) {
-                activeDeferredListeners = null;
-              }
-            });
-            function onBubble(ev) {
-              origRemoveEventListener.call(window, ev.type, onBubble, false);
-              checkTarget(ev);
-            }
-            origAddEventListener.call(window, e.type, onBubble, false);
-          }
-
-          function handleLinkClick(e) {
-            var programmatic = inProgrammaticClick > 0;
-            // Find the nearest ancestor link (handles nested icons, spans,
-            // svgs, and shadow DOM).
-            var anchor = findLinkFromEvent(e);
-            if (!anchor) {
-              if (isLiquid) {
-                validateLiquidLinkAfterBubble(e, null, programmatic);
-              }
-              return;
-            }
-
-            if (isLiquid) {
-              validateLiquidLinkAfterBubble(e, anchor, programmatic);
-            }
-            var href = (getLinkHref(anchor) || '').trim();
-            if (!href.startsWith('#')) {
-              if (isLiquid) {
-                handleLiquidExternalLink(e, anchor, href, programmatic);
-              }
-              return;
-            }
-            if (e.type === 'contextmenu') return;
-
-            // Prevent default <base target="_blank"> navigation to a new blank tab.
-            origPreventDefault.call(e);
-            if (!isLiquid) {
-              origStopPropagation.call(e);
-            }
-
-            // Handle empty anchor or top anchor.
-            if (href === '#' || href === '#top') {
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-              return;
-            }
-
-            // Resolve target element by id, falling back to legacy name attribute.
-            var targetId = href.slice(1);
-            try {
-              targetId = decodeURIComponent(targetId);
-            } catch (err) {}
-
-            var targetEl = document.getElementById(targetId);
-            if (!targetEl) {
-              try {
-                var escaped = window.CSS && CSS.escape ? CSS.escape(targetId) : targetId.replace(/["\\]/g, '\\$&');
-                targetEl = document.querySelector('[name="' + escaped + '"]');
-              } catch (err) {}
-            }
-
-            // Smoothly scroll to the target within the embed and update URL hash history.
-            if (targetEl) {
-              targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-              if (window.history && window.history.pushState) {
-                window.history.pushState(null, '', href);
-              }
-            }
-          }
-
-          function initRender(nextIsLiquid) {
-            isLiquid = isLiquid || !!nextIsLiquid;
-            if (isLiquid) {
-              if (!guardsInstalled) {
-                guardsInstalled = true;
-                installNavigationGuards();
-              } else {
-                try {
-                  window.addEventListener =
-                      EventTarget.prototype.addEventListener;
-                } catch (err) {}
-              }
-              // document.open() removes the window's listeners, so this is
-              // added on every render.
-              origAddEventListener.call(window, 'beforeunload', function(e) {
-                origPreventDefault.call(e);
-                if (origWindowStop) {
-                  origWindowStop();
-                }
-              }, true);
-              purgeMetaRefresh(document);
-            }
-            // Listen during capturing phase to preempt <base target="_blank">.
-            origAddEventListener.call(
-                document, 'click', handleLinkClick, true);
-            if (isLiquid) {
-              origAddEventListener.call(
-                  document, 'auxclick', handleLinkClick, true);
-              origAddEventListener.call(
-                  document, 'contextmenu', handleLinkClick, true);
-            }
-          }
-
-          try {
-            Object.defineProperty(window, '__atariInitRender', {
-              value: initRender,
-              writable: false,
-              configurable: false
-            });
-          } catch (err) {
-            window.__atariInitRender = initRender;
-          }
-          initRender(false);
-        })();
-      </script>
     
 
 
@@ -615,42 +15,14 @@
   <!-- Font Awesome 6 -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" crossorigin="anonymous" referrerpolicy="no-referrer">
 
-  <!-- Tailwind CSS -->
-  
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          fontFamily: {
-            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
-            serif: ['Merriweather', 'Georgia', 'serif'],
-          },
-          colors: {
-            navy: {
-              800: '#162d4c',
-              900: '#0f213a',
-              950: '#091526',
-            },
-            water: {
-              50: '#f0f8ff',
-              100: '#e0f0fe',
-              200: '#bae0fd',
-              500: '#0ea5e9',
-              600: '#0284c7',
-              700: '#0369a1',
-              800: '#075985',
-            }
-          }
-        }
-      }
-    };
-  </script>
-
   <style>
     ::-webkit-scrollbar { width: 8px; height: 8px; }
     ::-webkit-scrollbar-track { background: #f1f5f9; }
     ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 9999px; }
     ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+    #lightbox-modal::backdrop { background: rgb(2 6 23 / 90%); }
+    .gallery-open-trigger:focus-visible { outline: 3px solid #0284c7; outline-offset: -3px; }
 
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
@@ -678,7 +50,7 @@
   
 *, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:Inter, system-ui, -apple-system, sans-serif;font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.pointer-events-none{pointer-events:none}.fixed{position:fixed}.absolute{position:absolute}.relative{position:relative}.sticky{position:sticky}.inset-0{inset:0px}.bottom-5{bottom:1.25rem}.left-3{left:0.75rem}.right-0{right:0px}.right-5{right:1.25rem}.top-0{top:0px}.top-1\/2{top:50%}.-left-\[7px\]{left:-7px}.right-2\.5{right:0.625rem}.top-1\.5{top:0.375rem}.top-2\.5{top:0.625rem}.left-2\.5{left:0.625rem}.z-30{z-index:30}.z-40{z-index:40}.z-50{z-index:50}.z-10{z-index:10}.mx-auto{margin-left:auto;margin-right:auto}.-mt-14{margin-top:-3.5rem}.mb-1{margin-bottom:0.25rem}.mb-3{margin-bottom:0.75rem}.mb-4{margin-bottom:1rem}.mb-5{margin-bottom:1.25rem}.ml-1{margin-left:0.25rem}.mr-1\.5{margin-right:0.375rem}.mt-0\.5{margin-top:0.125rem}.mt-1{margin-top:0.25rem}.mt-1\.5{margin-top:0.375rem}.mt-3{margin-top:0.75rem}.mt-4{margin-top:1rem}.mt-5{margin-top:1.25rem}.mt-6{margin-top:1.5rem}.mb-1\.5{margin-bottom:0.375rem}.mb-2{margin-bottom:0.5rem}.mb-2\.5{margin-bottom:0.625rem}.mr-0\.5{margin-right:0.125rem}.mr-1{margin-right:0.25rem}.mt-2{margin-top:0.5rem}.mt-2\.5{margin-top:0.625rem}.mt-auto{margin-top:auto}.block{display:block}.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.hidden{display:none}.aspect-\[16\/10\]{aspect-ratio:16/10}.h-14{height:3.5rem}.h-24{height:6rem}.h-28{height:7rem}.h-8{height:2rem}.h-9{height:2.25rem}.h-full{height:100%}.h-16{height:4rem}.h-3{height:0.75rem}.max-h-\[60vh\]{max-height:60vh}.max-h-\[65vh\]{max-height:65vh}.min-h-\[280px\]{min-height:280px}.min-h-\[165px\]{min-height:165px}.w-28{width:7rem}.w-8{width:2rem}.w-9{width:2.25rem}.w-auto{width:auto}.w-full{width:100%}.w-16{width:4rem}.w-3{width:0.75rem}.min-w-0{min-width:0px}.max-w-2xl{max-width:42rem}.max-w-4xl{max-width:56rem}.max-w-7xl{max-width:80rem}.max-w-md{max-width:28rem}.max-w-xl{max-width:36rem}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}.-translate-y-1\/2{--tw-translate-y:-50%;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.translate-x-full{--tw-translate-x:100%;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.translate-y-4{--tw-translate-y:1rem;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.transform{transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.cursor-pointer{cursor:pointer}.cursor-grab{cursor:grab}.select-none{-webkit-user-select:none;user-select:none}.scroll-mt-28{scroll-margin-top:7rem}.list-disc{list-style-type:disc}.grid-cols-1{grid-template-columns:repeat(1, minmax(0, 1fr))}.grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}.grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-start{align-items:flex-start}.items-center{align-items:center}.justify-end{justify-content:flex-end}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-1{gap:0.25rem}.gap-1\.5{gap:0.375rem}.gap-2{gap:0.5rem}.gap-2\.5{gap:0.625rem}.gap-3{gap:0.75rem}.gap-3\.5{gap:0.875rem}.gap-4{gap:1rem}.gap-6{gap:1.5rem}.gap-0\.5{gap:0.125rem}.space-y-1\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.375rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.375rem * var(--tw-space-y-reverse))}.space-y-2 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.5rem * var(--tw-space-y-reverse))}.space-y-3 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.75rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.75rem * var(--tw-space-y-reverse))}.space-y-3\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.875rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.875rem * var(--tw-space-y-reverse))}.space-y-4 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1rem * var(--tw-space-y-reverse))}.space-y-5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.25rem * var(--tw-space-y-reverse))}.space-y-6 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.5rem * var(--tw-space-y-reverse))}.space-y-2\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.625rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.625rem * var(--tw-space-y-reverse))}.overflow-hidden{overflow:hidden}.overflow-x-auto{overflow-x:auto}.overflow-y-auto{overflow-y:auto}.scroll-smooth{scroll-behavior:smooth}.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.whitespace-nowrap{white-space:nowrap}.rounded-2xl{border-radius:1rem}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:0.5rem}.rounded-md{border-radius:0.375rem}.rounded-xl{border-radius:0.75rem}.rounded{border-radius:0.25rem}.border{border-width:1px}.border-4{border-width:4px}.border-b{border-bottom-width:1px}.border-b-2{border-bottom-width:2px}.border-l{border-left-width:1px}.border-t{border-top-width:1px}.border-l-2{border-left-width:2px}.border-amber-200\/70{border-color:rgb(253 230 138 / 0.7)}.border-emerald-200{--tw-border-opacity:1;border-color:rgb(167 243 208 / var(--tw-border-opacity, 1))}.border-navy-900{--tw-border-opacity:1;border-color:rgb(15 33 58 / var(--tw-border-opacity, 1))}.border-slate-100{--tw-border-opacity:1;border-color:rgb(241 245 249 / var(--tw-border-opacity, 1))}.border-slate-200{--tw-border-opacity:1;border-color:rgb(226 232 240 / var(--tw-border-opacity, 1))}.border-slate-200\/90{border-color:rgb(226 232 240 / 0.9)}.border-slate-700{--tw-border-opacity:1;border-color:rgb(51 65 85 / var(--tw-border-opacity, 1))}.border-slate-800{--tw-border-opacity:1;border-color:rgb(30 41 59 / var(--tw-border-opacity, 1))}.border-teal-200{--tw-border-opacity:1;border-color:rgb(153 246 228 / var(--tw-border-opacity, 1))}.border-teal-200\/70{border-color:rgb(153 246 228 / 0.7)}.border-transparent{border-color:transparent}.border-water-200{--tw-border-opacity:1;border-color:rgb(186 224 253 / var(--tw-border-opacity, 1))}.border-water-200\/70{border-color:rgb(186 224 253 / 0.7)}.border-white{--tw-border-opacity:1;border-color:rgb(255 255 255 / var(--tw-border-opacity, 1))}.border-white\/10{border-color:rgb(255 255 255 / 0.1)}.border-white\/15{border-color:rgb(255 255 255 / 0.15)}.border-white\/25{border-color:rgb(255 255 255 / 0.25)}.border-amber-200\/80{border-color:rgb(253 230 138 / 0.8)}.border-slate-200\/70{border-color:rgb(226 232 240 / 0.7)}.border-slate-200\/80{border-color:rgb(226 232 240 / 0.8)}.border-teal-600{--tw-border-opacity:1;border-color:rgb(13 148 136 / var(--tw-border-opacity, 1))}.border-water-200\/80{border-color:rgb(186 224 253 / 0.8)}.border-white\/20{border-color:rgb(255 255 255 / 0.2)}.border-slate-300{--tw-border-opacity:1;border-color:rgb(203 213 225 / var(--tw-border-opacity, 1))}.bg-\[\#0A66C2\]{--tw-bg-opacity:1;background-color:rgb(10 102 194 / var(--tw-bg-opacity, 1))}.bg-amber-50{--tw-bg-opacity:1;background-color:rgb(255 251 235 / var(--tw-bg-opacity, 1))}.bg-emerald-50{--tw-bg-opacity:1;background-color:rgb(236 253 245 / var(--tw-bg-opacity, 1))}.bg-navy-900{--tw-bg-opacity:1;background-color:rgb(15 33 58 / var(--tw-bg-opacity, 1))}.bg-slate-100{--tw-bg-opacity:1;background-color:rgb(241 245 249 / var(--tw-bg-opacity, 1))}.bg-slate-50{--tw-bg-opacity:1;background-color:rgb(248 250 252 / var(--tw-bg-opacity, 1))}.bg-slate-800{--tw-bg-opacity:1;background-color:rgb(30 41 59 / var(--tw-bg-opacity, 1))}.bg-slate-900{--tw-bg-opacity:1;background-color:rgb(15 23 42 / var(--tw-bg-opacity, 1))}.bg-slate-950{--tw-bg-opacity:1;background-color:rgb(2 6 23 / var(--tw-bg-opacity, 1))}.bg-slate-950\/50{background-color:rgb(2 6 23 / 0.5)}.bg-slate-950\/65{background-color:rgb(2 6 23 / 0.65)}.bg-slate-950\/90{background-color:rgb(2 6 23 / 0.9)}.bg-teal-50{--tw-bg-opacity:1;background-color:rgb(240 253 250 / var(--tw-bg-opacity, 1))}.bg-teal-50\/80{background-color:rgb(240 253 250 / 0.8)}.bg-water-50{--tw-bg-opacity:1;background-color:rgb(240 248 255 / var(--tw-bg-opacity, 1))}.bg-white{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.bg-white\/10{background-color:rgb(255 255 255 / 0.1)}.bg-white\/15{background-color:rgb(255 255 255 / 0.15)}.bg-white\/95{background-color:rgb(255 255 255 / 0.95)}.bg-\[\#00205B\]{--tw-bg-opacity:1;background-color:rgb(0 32 91 / var(--tw-bg-opacity, 1))}.bg-amber-100{--tw-bg-opacity:1;background-color:rgb(254 243 199 / var(--tw-bg-opacity, 1))}.bg-amber-50\/40{background-color:rgb(255 251 235 / 0.4)}.bg-red-900{--tw-bg-opacity:1;background-color:rgb(127 29 29 / var(--tw-bg-opacity, 1))}.bg-slate-200\/80{background-color:rgb(226 232 240 / 0.8)}.bg-slate-400{--tw-bg-opacity:1;background-color:rgb(148 163 184 / var(--tw-bg-opacity, 1))}.bg-slate-50\/50{background-color:rgb(248 250 252 / 0.5)}.bg-slate-50\/60{background-color:rgb(248 250 252 / 0.6)}.bg-slate-50\/70{background-color:rgb(248 250 252 / 0.7)}.bg-slate-950\/75{background-color:rgb(2 6 23 / 0.75)}.bg-teal-600{--tw-bg-opacity:1;background-color:rgb(13 148 136 / var(--tw-bg-opacity, 1))}.bg-water-100{--tw-bg-opacity:1;background-color:rgb(224 240 254 / var(--tw-bg-opacity, 1))}.bg-gradient-to-br{background-image:linear-gradient(to bottom right, var(--tw-gradient-stops))}.bg-gradient-to-r{background-image:linear-gradient(to right, var(--tw-gradient-stops))}.bg-gradient-to-t{background-image:linear-gradient(to top, var(--tw-gradient-stops))}.from-navy-950{--tw-gradient-from:#091526 var(--tw-gradient-from-position);--tw-gradient-to:rgb(9 21 38 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.from-slate-900{--tw-gradient-from:#0f172a var(--tw-gradient-from-position);--tw-gradient-to:rgb(15 23 42 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.from-slate-950\/90{--tw-gradient-from:rgb(2 6 23 / 0.9) var(--tw-gradient-from-position);--tw-gradient-to:rgb(2 6 23 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.via-navy-900{--tw-gradient-to:rgb(15 33 58 / 0)  var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), #0f213a var(--tw-gradient-via-position), var(--tw-gradient-to)}.via-teal-950{--tw-gradient-to:rgb(4 47 46 / 0)  var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), #042f2e var(--tw-gradient-via-position), var(--tw-gradient-to)}.via-\[\#00205B\]{--tw-gradient-to:rgb(0 32 91 / 0)  var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), #00205B var(--tw-gradient-via-position), var(--tw-gradient-to)}.via-red-950{--tw-gradient-to:rgb(69 10 10 / 0)  var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), #450a0a var(--tw-gradient-via-position), var(--tw-gradient-to)}.via-slate-950\/45{--tw-gradient-to:rgb(2 6 23 / 0)  var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), rgb(2 6 23 / 0.45) var(--tw-gradient-via-position), var(--tw-gradient-to)}.to-emerald-950{--tw-gradient-to:#022c22 var(--tw-gradient-to-position)}.to-teal-950{--tw-gradient-to:#042f2e var(--tw-gradient-to-position)}.to-slate-950{--tw-gradient-to:#020617 var(--tw-gradient-to-position)}.to-slate-950\/25{--tw-gradient-to:rgb(2 6 23 / 0.25) var(--tw-gradient-to-position)}.object-contain{object-fit:contain}.object-cover{object-fit:cover}.object-top{object-position:top}.p-4{padding:1rem}.p-5{padding:1.25rem}.p-6{padding:1.5rem}.p-1\.5{padding:0.375rem}.p-3\.5{padding:0.875rem}.p-3{padding:0.75rem}.px-2{padding-left:0.5rem;padding-right:0.5rem}.px-2\.5{padding-left:0.625rem;padding-right:0.625rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.px-4{padding-left:1rem;padding-right:1rem}.px-5{padding-left:1.25rem;padding-right:1.25rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-2{padding-top:0.5rem;padding-bottom:0.5rem}.py-2\.5{padding-top:0.625rem;padding-bottom:0.625rem}.py-3{padding-top:0.75rem;padding-bottom:0.75rem}.py-4{padding-top:1rem;padding-bottom:1rem}.py-6{padding-top:1.5rem;padding-bottom:1.5rem}.pb-6{padding-bottom:1.5rem}.pl-8{padding-left:2rem}.pr-3{padding-right:0.75rem}.pt-1{padding-top:0.25rem}.pt-2{padding-top:0.5rem}.pt-4{padding-top:1rem}.pt-5{padding-top:1.25rem}.pb-3{padding-bottom:0.75rem}.pl-4{padding-left:1rem}.pl-5{padding-left:1.25rem}.text-center{text-align:center}.font-sans{font-family:Inter, system-ui, -apple-system, sans-serif}.font-serif{font-family:Merriweather, Georgia, serif}.text-2xl{font-size:1.5rem;line-height:2rem}.text-\[11px\]{font-size:11px}.text-\[9px\]{font-size:9px}.text-base{font-size:1rem;line-height:1.5rem}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xl{font-size:1.25rem;line-height:1.75rem}.text-xs{font-size:0.75rem;line-height:1rem}.text-\[10px\]{font-size:10px}.font-bold{font-weight:700}.font-medium{font-weight:500}.font-semibold{font-weight:600}.font-normal{font-weight:400}.uppercase{text-transform:uppercase}.leading-relaxed{line-height:1.625}.leading-snug{line-height:1.375}.tracking-wider{letter-spacing:0.05em}.tracking-widest{letter-spacing:0.1em}.tracking-wide{letter-spacing:0.025em}.text-\[\#0A66C2\]{--tw-text-opacity:1;color:rgb(10 102 194 / var(--tw-text-opacity, 1))}.text-amber-700{--tw-text-opacity:1;color:rgb(180 83 9 / var(--tw-text-opacity, 1))}.text-emerald-400{--tw-text-opacity:1;color:rgb(52 211 153 / var(--tw-text-opacity, 1))}.text-emerald-800{--tw-text-opacity:1;color:rgb(6 95 70 / var(--tw-text-opacity, 1))}.text-navy-900{--tw-text-opacity:1;color:rgb(15 33 58 / var(--tw-text-opacity, 1))}.text-sky-300{--tw-text-opacity:1;color:rgb(125 211 252 / var(--tw-text-opacity, 1))}.text-sky-400{--tw-text-opacity:1;color:rgb(56 189 248 / var(--tw-text-opacity, 1))}.text-slate-200{--tw-text-opacity:1;color:rgb(226 232 240 / var(--tw-text-opacity, 1))}.text-slate-300{--tw-text-opacity:1;color:rgb(203 213 225 / var(--tw-text-opacity, 1))}.text-slate-400{--tw-text-opacity:1;color:rgb(148 163 184 / var(--tw-text-opacity, 1))}.text-slate-500{--tw-text-opacity:1;color:rgb(100 116 139 / var(--tw-text-opacity, 1))}.text-slate-600{--tw-text-opacity:1;color:rgb(71 85 105 / var(--tw-text-opacity, 1))}.text-slate-700{--tw-text-opacity:1;color:rgb(51 65 85 / var(--tw-text-opacity, 1))}.text-slate-800{--tw-text-opacity:1;color:rgb(30 41 59 / var(--tw-text-opacity, 1))}.text-teal-200{--tw-text-opacity:1;color:rgb(153 246 228 / var(--tw-text-opacity, 1))}.text-teal-700{--tw-text-opacity:1;color:rgb(15 118 110 / var(--tw-text-opacity, 1))}.text-teal-800{--tw-text-opacity:1;color:rgb(17 94 89 / var(--tw-text-opacity, 1))}.text-water-600{--tw-text-opacity:1;color:rgb(2 132 199 / var(--tw-text-opacity, 1))}.text-water-700{--tw-text-opacity:1;color:rgb(3 105 161 / var(--tw-text-opacity, 1))}.text-water-800{--tw-text-opacity:1;color:rgb(7 89 133 / var(--tw-text-opacity, 1))}.text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.text-amber-600{--tw-text-opacity:1;color:rgb(217 119 6 / var(--tw-text-opacity, 1))}.text-amber-800{--tw-text-opacity:1;color:rgb(146 64 14 / var(--tw-text-opacity, 1))}.text-amber-900{--tw-text-opacity:1;color:rgb(120 53 15 / var(--tw-text-opacity, 1))}.text-rose-200{--tw-text-opacity:1;color:rgb(254 205 211 / var(--tw-text-opacity, 1))}.text-slate-100{--tw-text-opacity:1;color:rgb(241 245 249 / var(--tw-text-opacity, 1))}.text-slate-900{--tw-text-opacity:1;color:rgb(15 23 42 / var(--tw-text-opacity, 1))}.text-teal-600{--tw-text-opacity:1;color:rgb(13 148 136 / var(--tw-text-opacity, 1))}.text-rose-600{--tw-text-opacity:1;color:rgb(225 29 72 / var(--tw-text-opacity, 1))}.underline{-webkit-text-decoration-line:underline;text-decoration-line:underline}.antialiased{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}.accent-sky-400{accent-color:#38bdf8}.accent-water-700{accent-color:#0369a1}.opacity-0{opacity:0}.opacity-35{opacity:0.35}.shadow-2xl{--tw-shadow:0 25px 50px -12px rgb(0 0 0 / 0.25);--tw-shadow-colored:0 25px 50px -12px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-lg{--tw-shadow:0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 10px 15px -3px var(--tw-shadow-color), 0 4px 6px -4px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-md{--tw-shadow:0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 4px 6px -1px var(--tw-shadow-color), 0 2px 4px -2px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-sm{--tw-shadow:0 1px 2px 0 rgb(0 0 0 / 0.05);--tw-shadow-colored:0 1px 2px 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.ring-4{--tw-ring-offset-shadow:var(--tw-ring-inset) 0 0 0 var(--tw-ring-offset-width) var(--tw-ring-offset-color);--tw-ring-shadow:var(--tw-ring-inset) 0 0 0 calc(4px + var(--tw-ring-offset-width)) var(--tw-ring-color);box-shadow:var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow, 0 0 #0000)}.ring-teal-50{--tw-ring-opacity:1;--tw-ring-color:rgb(240 253 250 / var(--tw-ring-opacity, 1))}.brightness-75{--tw-brightness:brightness(.75);filter:var(--tw-blur) var(--tw-brightness) var(--tw-contrast) var(--tw-grayscale) var(--tw-hue-rotate) var(--tw-invert) var(--tw-saturate) var(--tw-sepia) var(--tw-drop-shadow)}.backdrop-blur-md{--tw-backdrop-blur:blur(12px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.transition{transition-property:color, background-color, border-color, fill, stroke, opacity, box-shadow, transform, filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-all{transition-property:all;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-transform{transition-property:transform;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.duration-300{transition-duration:300ms}.duration-200{transition-duration:200ms}.selection\:bg-water-200 *::selection{--tw-bg-opacity:1;background-color:rgb(186 224 253 / var(--tw-bg-opacity, 1))}.selection\:text-navy-950 *::selection{--tw-text-opacity:1;color:rgb(9 21 38 / var(--tw-text-opacity, 1))}.selection\:bg-water-200::selection{--tw-bg-opacity:1;background-color:rgb(186 224 253 / var(--tw-bg-opacity, 1))}.selection\:text-navy-950::selection{--tw-text-opacity:1;color:rgb(9 21 38 / var(--tw-text-opacity, 1))}.hover\:bg-\[\#004182\]:hover{--tw-bg-opacity:1;background-color:rgb(0 65 130 / var(--tw-bg-opacity, 1))}.hover\:bg-navy-800:hover{--tw-bg-opacity:1;background-color:rgb(22 45 76 / var(--tw-bg-opacity, 1))}.hover\:bg-sky-50:hover{--tw-bg-opacity:1;background-color:rgb(240 249 255 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-100:hover{--tw-bg-opacity:1;background-color:rgb(241 245 249 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-200:hover{--tw-bg-opacity:1;background-color:rgb(226 232 240 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-50:hover{--tw-bg-opacity:1;background-color:rgb(248 250 252 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-700:hover{--tw-bg-opacity:1;background-color:rgb(51 65 85 / var(--tw-bg-opacity, 1))}.hover\:bg-teal-100:hover{--tw-bg-opacity:1;background-color:rgb(204 251 241 / var(--tw-bg-opacity, 1))}.hover\:bg-water-100:hover{--tw-bg-opacity:1;background-color:rgb(224 240 254 / var(--tw-bg-opacity, 1))}.hover\:bg-white\/25:hover{background-color:rgb(255 255 255 / 0.25)}.hover\:bg-slate-900:hover{--tw-bg-opacity:1;background-color:rgb(15 23 42 / var(--tw-bg-opacity, 1))}.hover\:bg-white:hover{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-300:hover{--tw-bg-opacity:1;background-color:rgb(203 213 225 / var(--tw-bg-opacity, 1))}.hover\:bg-teal-500:hover{--tw-bg-opacity:1;background-color:rgb(20 184 166 / var(--tw-bg-opacity, 1))}.hover\:text-navy-900:hover{--tw-text-opacity:1;color:rgb(15 33 58 / var(--tw-text-opacity, 1))}.hover\:text-slate-800:hover{--tw-text-opacity:1;color:rgb(30 41 59 / var(--tw-text-opacity, 1))}.hover\:text-white:hover{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.hover\:underline:hover{-webkit-text-decoration-line:underline;text-decoration-line:underline}.hover\:shadow-sm:hover{--tw-shadow:0 1px 2px 0 rgb(0 0 0 / 0.05);--tw-shadow-colored:0 1px 2px 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.focus\:border-water-500:focus{--tw-border-opacity:1;border-color:rgb(14 165 233 / var(--tw-border-opacity, 1))}.focus\:bg-white:focus{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.focus\:outline-none:focus{outline:2px solid transparent;outline-offset:2px}.active\:cursor-grabbing:active{cursor:grabbing}.group:hover .group-hover\:scale-105{--tw-scale-x:1.05;--tw-scale-y:1.05;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.group:hover .group-hover\:text-teal-800{--tw-text-opacity:1;color:rgb(17 94 89 / var(--tw-text-opacity, 1))}.group:hover .group-hover\:opacity-100{opacity:1}@media (min-width: 640px){.sm\:inline{display:inline}.sm\:hidden{display:none}.sm\:h-16{height:4rem}.sm\:h-20{height:5rem}.sm\:w-64{width:16rem}.sm\:w-20{width:5rem}.sm\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.sm\:flex-row{flex-direction:row}.sm\:items-center{align-items:center}.sm\:items-baseline{align-items:baseline}.sm\:gap-2{gap:0.5rem}.sm\:p-5{padding:1.25rem}.sm\:p-7{padding:1.75rem}.sm\:p-8{padding:2rem}.sm\:p-6{padding:1.5rem}.sm\:px-6{padding-left:1.5rem;padding-right:1.5rem}.sm\:py-8{padding-top:2rem;padding-bottom:2rem}.sm\:text-2xl{font-size:1.5rem;line-height:2rem}.sm\:text-\[15px\]{font-size:15px}.sm\:text-base{font-size:1rem;line-height:1.5rem}.sm\:text-sm{font-size:0.875rem;line-height:1.25rem}.sm\:text-xl{font-size:1.25rem;line-height:1.75rem}.sm\:text-\[13px\]{font-size:13px}.sm\:text-lg{font-size:1.125rem;line-height:1.75rem}}@media (min-width: 768px){.md\:col-span-4{grid-column:span 4 / span 4}.md\:col-span-8{grid-column:span 8 / span 8}.md\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.md\:grid-cols-12{grid-template-columns:repeat(12, minmax(0, 1fr))}}@media (min-width: 1024px){.lg\:sticky{position:sticky}.lg\:top-28{top:7rem}.lg\:col-span-4{grid-column:span 4 / span 4}.lg\:col-span-8{grid-column:span 8 / span 8}.lg\:grid-cols-12{grid-template-columns:repeat(12, minmax(0, 1fr))}.lg\:grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}.lg\:flex-row{flex-direction:row}.lg\:items-center{align-items:center}.lg\:gap-8{gap:2rem}.lg\:px-8{padding-left:2rem;padding-right:2rem}}@media (min-width: 1280px){.xl\:col-span-3{grid-column:span 3 / span 3}.xl\:col-span-9{grid-column:span 9 / span 9}}
 </style></head>
-<body class="bg-slate-50 text-slate-800 font-sans antialiased selection:bg-water-200 selection:text-navy-950">
+<body id="top" class="bg-slate-50 text-slate-800 font-sans antialiased selection:bg-water-200 selection:text-navy-950">
 
   <!-- Toast Notification -->
   
@@ -716,7 +88,7 @@
   </header>
 
   <!-- Main Two-Column Academic & Engineering Layout -->
-  <main id="top" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
 
       <!-- Left Sticky Profile Sidebar -->
@@ -954,7 +326,7 @@
               <div class="md:col-span-8 p-5 sm:p-6 flex items-start gap-4">
                 <div class="flex flex-col items-center gap-1.5 shrink-0">
                   <div class="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-white border border-slate-200 p-1.5 flex items-center justify-center shadow-2xs overflow-hidden">
-                    <img src="src/images/villanova-logo.png" alt="Villanova University Logo" class="w-full h-full object-contain">
+                    <img loading="lazy" src="src/images/villanova-logo.png" alt="Villanova University Logo" class="w-full h-full object-contain">
                   </div>
                   
                 </div>
@@ -976,7 +348,7 @@
 
               <!-- Right Architectural Campus Panel (Darkened Contrast) -->
               <div class="md:col-span-4 relative min-h-[165px] bg-gradient-to-br from-slate-900 via-[#00205B] to-slate-950 p-4 flex flex-col justify-between overflow-hidden group">
-                <img src="src/images/villanova-campus.jpg" alt="Villanova University Campus" class="absolute inset-0 w-full h-full object-cover brightness-75 group-hover:scale-105 transition duration-300">
+                <img loading="lazy" src="src/images/villanova-campus.jpg" alt="Villanova University Campus" class="absolute inset-0 w-full h-full object-cover brightness-75 group-hover:scale-105 transition duration-300">
                 <div class="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/45 to-slate-950/25"></div>
                 
                 <div class="relative z-10 text-white mt-auto">
@@ -990,7 +362,7 @@
               <div class="md:col-span-8 p-5 sm:p-6 flex items-start gap-4">
                 <div class="flex flex-col items-center gap-1.5 shrink-0">
                   <div class="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-white border border-slate-200 p-1.5 flex items-center justify-center shadow-2xs overflow-hidden">
-                    <img src="src/images/buet-logo.png" alt="Bangladesh University of Engineering &amp; Technology (BUET) Logo" class="w-full h-full object-contain">
+                    <img loading="lazy" src="src/images/buet-logo.png" alt="Bangladesh University of Engineering &amp; Technology (BUET) Logo" class="w-full h-full object-contain">
                   </div>
                   
                 </div>
@@ -1012,7 +384,7 @@
 
               <!-- Right Architectural Campus Panel (Darkened Contrast) -->
               <div class="md:col-span-4 relative min-h-[165px] bg-gradient-to-br from-slate-900 via-red-950 to-slate-950 p-4 flex flex-col justify-between overflow-hidden group">
-                <img src="src/images/buet-campus.jpg" alt="Bangladesh University of Engineering &amp; Technology (BUET) Campus" class="absolute inset-0 w-full h-full object-cover brightness-75 group-hover:scale-105 transition duration-300">
+                <img loading="lazy" src="src/images/buet-campus.jpg" alt="Bangladesh University of Engineering &amp; Technology (BUET) Campus" class="absolute inset-0 w-full h-full object-cover brightness-75 group-hover:scale-105 transition duration-300">
                 <div class="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/45 to-slate-950/25"></div>
                 
                 <div class="relative z-10 text-white mt-auto">
@@ -1281,12 +653,12 @@
           <div id="gallery-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           <div class="group rounded-2xl border border-slate-200/90 bg-slate-50/60 overflow-hidden flex flex-col justify-between hover:shadow-sm transition">
             <div>
-              <div data-lightbox-idx="0" class="gallery-open-trigger cursor-pointer relative aspect-[16/10] bg-slate-900 overflow-hidden select-none">
-                <img id="gal-thumb-img-0" src="src/images/flowmeter-installation-original.jpg" alt="Stormwater Outlet Flowmeter Installation" draggable="false" style="object-position: 50% 50%; transform: scale(1); transform-origin: 50% 50%;" class="w-full h-full object-cover group-hover:scale-105 transition duration-200 pointer-events-none">
-                <span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] font-semibold backdrop-blur-2xs">
+              <button type="button" data-lightbox-idx="0" class="gallery-open-trigger block w-full cursor-pointer relative aspect-[16/10] bg-slate-900 overflow-hidden select-none">
+                <img loading="lazy" id="gal-thumb-img-0" src="src/images/flowmeter-installation.jpg" alt="View photo: Stormwater Outlet Flowmeter Installation" draggable="false" style="object-position: 50% 50%; transform: scale(1); transform-origin: 50% 50%;" class="w-full h-full object-cover group-hover:scale-105 transition duration-200 pointer-events-none">
+                <span aria-hidden="true" class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] font-semibold backdrop-blur-2xs">
                         <i class="fa-solid fa-expand mr-1"></i>View
                       </span>
-              </div>
+              </button>
 
               
 
@@ -1301,12 +673,12 @@
         
           <div class="group rounded-2xl border border-slate-200/90 bg-slate-50/60 overflow-hidden flex flex-col justify-between hover:shadow-sm transition">
             <div>
-              <div data-lightbox-idx="1" class="gallery-open-trigger cursor-pointer relative aspect-[16/10] bg-slate-900 overflow-hidden select-none">
-                <img id="gal-thumb-img-1" src="src/images/flowmeter-calibration-original.jpg" alt="Stormwater Outlet Inspection &amp; Flowmeter Calibration" draggable="false" style="object-position: 50% 40%; transform: scale(1); transform-origin: 50% 40%;" class="w-full h-full object-cover group-hover:scale-105 transition duration-200 pointer-events-none">
-                <span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] font-semibold backdrop-blur-2xs">
+              <button type="button" data-lightbox-idx="1" class="gallery-open-trigger block w-full cursor-pointer relative aspect-[16/10] bg-slate-900 overflow-hidden select-none">
+                <img loading="lazy" id="gal-thumb-img-1" src="src/images/flowmeter-calibration.jpg" alt="View photo: Stormwater Outlet Inspection &amp; Flowmeter Calibration" draggable="false" style="object-position: 50% 40%; transform: scale(1); transform-origin: 50% 40%;" class="w-full h-full object-cover group-hover:scale-105 transition duration-200 pointer-events-none">
+                <span aria-hidden="true" class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] font-semibold backdrop-blur-2xs">
                         <i class="fa-solid fa-expand mr-1"></i>View
                       </span>
-              </div>
+              </button>
 
               
 
@@ -1321,12 +693,12 @@
         
           <div class="group rounded-2xl border border-slate-200/90 bg-slate-50/60 overflow-hidden flex flex-col justify-between hover:shadow-sm transition">
             <div>
-              <div data-lightbox-idx="2" class="gallery-open-trigger cursor-pointer relative aspect-[16/10] bg-slate-900 overflow-hidden select-none">
-                <img id="gal-thumb-img-2" src="src/images/water-quality-analysis-original.jpg" alt="Water Quality Analysis" draggable="false" style="object-position: 50% 35%; transform: scale(1); transform-origin: 50% 35%;" class="w-full h-full object-cover group-hover:scale-105 transition duration-200 pointer-events-none">
-                <span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] font-semibold backdrop-blur-2xs">
+              <button type="button" data-lightbox-idx="2" class="gallery-open-trigger block w-full cursor-pointer relative aspect-[16/10] bg-slate-900 overflow-hidden select-none">
+                <img loading="lazy" id="gal-thumb-img-2" src="src/images/water-quality-analysis.jpg" alt="View photo: Water Quality Analysis" draggable="false" style="object-position: 50% 35%; transform: scale(1); transform-origin: 50% 35%;" class="w-full h-full object-cover group-hover:scale-105 transition duration-200 pointer-events-none">
+                <span aria-hidden="true" class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] font-semibold backdrop-blur-2xs">
                         <i class="fa-solid fa-expand mr-1"></i>View
                       </span>
-              </div>
+              </button>
 
               
 
@@ -1341,12 +713,12 @@
         
           <div class="group rounded-2xl border border-slate-200/90 bg-slate-50/60 overflow-hidden flex flex-col justify-between hover:shadow-sm transition">
             <div>
-              <div data-lightbox-idx="3" class="gallery-open-trigger cursor-pointer relative aspect-[16/10] bg-slate-900 overflow-hidden select-none">
-                <img id="gal-thumb-img-3" src="src/images/green-infrastructure-tour-original.jpg" alt="Green Stormwater Infrastructure (GSI) Field Tour" draggable="false" style="object-position: 50% 55%; transform: scale(1); transform-origin: 50% 55%;" class="w-full h-full object-cover group-hover:scale-105 transition duration-200 pointer-events-none">
-                <span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] font-semibold backdrop-blur-2xs">
+              <button type="button" data-lightbox-idx="3" class="gallery-open-trigger block w-full cursor-pointer relative aspect-[16/10] bg-slate-900 overflow-hidden select-none">
+                <img loading="lazy" id="gal-thumb-img-3" src="src/images/green-infrastructure-tour.jpg" alt="View photo: Green Stormwater Infrastructure (GSI) Field Tour" draggable="false" style="object-position: 50% 55%; transform: scale(1); transform-origin: 50% 55%;" class="w-full h-full object-cover group-hover:scale-105 transition duration-200 pointer-events-none">
+                <span aria-hidden="true" class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] font-semibold backdrop-blur-2xs">
                         <i class="fa-solid fa-expand mr-1"></i>View
                       </span>
-              </div>
+              </button>
 
               
 
@@ -1361,12 +733,12 @@
         
           <div class="group rounded-2xl border border-slate-200/90 bg-slate-50/60 overflow-hidden flex flex-col justify-between hover:shadow-sm transition">
             <div>
-              <div data-lightbox-idx="4" class="gallery-open-trigger cursor-pointer relative aspect-[16/10] bg-slate-900 overflow-hidden select-none">
-                <img id="gal-thumb-img-4" src="src/images/water-sampling-original.jpg" alt="Winter Baseflow &amp; Storm Event Water Sampling" draggable="false" style="object-position: 65% 91%; transform: scale(1); transform-origin: 65% 91%;" class="w-full h-full object-cover group-hover:scale-105 transition duration-200 pointer-events-none">
-                <span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] font-semibold backdrop-blur-2xs">
+              <button type="button" data-lightbox-idx="4" class="gallery-open-trigger block w-full cursor-pointer relative aspect-[16/10] bg-slate-900 overflow-hidden select-none">
+                <img loading="lazy" id="gal-thumb-img-4" src="src/images/water-sampling.jpg" alt="View photo: Winter Baseflow &amp; Storm Event Water Sampling" draggable="false" style="object-position: 65% 91%; transform: scale(1); transform-origin: 65% 91%;" class="w-full h-full object-cover group-hover:scale-105 transition duration-200 pointer-events-none">
+                <span aria-hidden="true" class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] font-semibold backdrop-blur-2xs">
                         <i class="fa-solid fa-expand mr-1"></i>View
                       </span>
-              </div>
+              </button>
 
               
 
@@ -1381,12 +753,12 @@
         
           <div class="group rounded-2xl border border-slate-200/90 bg-slate-50/60 overflow-hidden flex flex-col justify-between hover:shadow-sm transition">
             <div>
-              <div data-lightbox-idx="5" class="gallery-open-trigger cursor-pointer relative aspect-[16/10] bg-slate-900 overflow-hidden select-none">
-                <img id="gal-thumb-img-5" src="src/images/bioretention-soil-analysis-original.jpg" alt="Bioretention Soil Media Grain-Size &amp; Hydrometer Analysis" draggable="false" style="object-position: 50% 30%; transform: scale(1); transform-origin: 50% 30%;" class="w-full h-full object-cover group-hover:scale-105 transition duration-200 pointer-events-none">
-                <span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] font-semibold backdrop-blur-2xs">
+              <button type="button" data-lightbox-idx="5" class="gallery-open-trigger block w-full cursor-pointer relative aspect-[16/10] bg-slate-900 overflow-hidden select-none">
+                <img loading="lazy" id="gal-thumb-img-5" src="src/images/bioretention-soil-analysis.jpg" alt="View photo: Bioretention Soil Media Grain-Size &amp; Hydrometer Analysis" draggable="false" style="object-position: 50% 30%; transform: scale(1); transform-origin: 50% 30%;" class="w-full h-full object-cover group-hover:scale-105 transition duration-200 pointer-events-none">
+                <span aria-hidden="true" class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] font-semibold backdrop-blur-2xs">
                         <i class="fa-solid fa-expand mr-1"></i>View
                       </span>
-              </div>
+              </button>
 
               
 
@@ -1401,12 +773,12 @@
         
           <div class="group rounded-2xl border border-slate-200/90 bg-slate-50/60 overflow-hidden flex flex-col justify-between hover:shadow-sm transition">
             <div>
-              <div data-lightbox-idx="6" class="gallery-open-trigger cursor-pointer relative aspect-[16/10] bg-slate-900 overflow-hidden select-none">
-                <img id="gal-thumb-img-6" src="src/images/villanova-presentation-original.jpg" alt="Technical Presentation at Villanova University" draggable="false" style="object-position: 40% 35%; transform: scale(1); transform-origin: 40% 35%;" class="w-full h-full object-cover group-hover:scale-105 transition duration-200 pointer-events-none">
-                <span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] font-semibold backdrop-blur-2xs">
+              <button type="button" data-lightbox-idx="6" class="gallery-open-trigger block w-full cursor-pointer relative aspect-[16/10] bg-slate-900 overflow-hidden select-none">
+                <img loading="lazy" id="gal-thumb-img-6" src="src/images/villanova-presentation.jpg" alt="View photo: Technical Presentation at Villanova University" draggable="false" style="object-position: 40% 35%; transform: scale(1); transform-origin: 40% 35%;" class="w-full h-full object-cover group-hover:scale-105 transition duration-200 pointer-events-none">
+                <span aria-hidden="true" class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] font-semibold backdrop-blur-2xs">
                         <i class="fa-solid fa-expand mr-1"></i>View
                       </span>
-              </div>
+              </button>
 
               
 
@@ -1421,12 +793,12 @@
         
           <div class="group rounded-2xl border border-slate-200/90 bg-slate-50/60 overflow-hidden flex flex-col justify-between hover:shadow-sm transition">
             <div>
-              <div data-lightbox-idx="7" class="gallery-open-trigger cursor-pointer relative aspect-[16/10] bg-slate-900 overflow-hidden select-none">
-                <img id="gal-thumb-img-7" src="src/images/water-resources-congress-original.jpg" alt="ASCE / EWRI Water Resources Congress Presentation" draggable="false" style="object-position: 58% 7%; transform: scale(1); transform-origin: 58% 7%;" class="w-full h-full object-cover group-hover:scale-105 transition duration-200 pointer-events-none">
-                <span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] font-semibold backdrop-blur-2xs">
+              <button type="button" data-lightbox-idx="7" class="gallery-open-trigger block w-full cursor-pointer relative aspect-[16/10] bg-slate-900 overflow-hidden select-none">
+                <img loading="lazy" id="gal-thumb-img-7" src="src/images/water-resources-congress.jpg" alt="View photo: ASCE / EWRI Water Resources Congress Presentation" draggable="false" style="object-position: 58% 7%; transform: scale(1); transform-origin: 58% 7%;" class="w-full h-full object-cover group-hover:scale-105 transition duration-200 pointer-events-none">
+                <span aria-hidden="true" class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] font-semibold backdrop-blur-2xs">
                         <i class="fa-solid fa-expand mr-1"></i>View
                       </span>
-              </div>
+              </button>
 
               
 
@@ -1441,12 +813,12 @@
         
           <div class="group rounded-2xl border border-slate-200/90 bg-slate-50/60 overflow-hidden flex flex-col justify-between hover:shadow-sm transition">
             <div>
-              <div data-lightbox-idx="8" class="gallery-open-trigger cursor-pointer relative aspect-[16/10] bg-slate-900 overflow-hidden select-none">
-                <img id="gal-thumb-img-8" src="src/images/agu-poster-original.jpg" alt="AGU Fall Meeting — 1st Prize Poster Presentation" draggable="false" style="object-position: 50% 30%; transform: scale(1); transform-origin: 50% 30%;" class="w-full h-full object-cover group-hover:scale-105 transition duration-200 pointer-events-none">
-                <span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] font-semibold backdrop-blur-2xs">
+              <button type="button" data-lightbox-idx="8" class="gallery-open-trigger block w-full cursor-pointer relative aspect-[16/10] bg-slate-900 overflow-hidden select-none">
+                <img loading="lazy" id="gal-thumb-img-8" src="src/images/agu-poster.jpg" alt="View photo: AGU Fall Meeting — 1st Prize Poster Presentation" draggable="false" style="object-position: 50% 30%; transform: scale(1); transform-origin: 50% 30%;" class="w-full h-full object-cover group-hover:scale-105 transition duration-200 pointer-events-none">
+                <span aria-hidden="true" class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] font-semibold backdrop-blur-2xs">
                         <i class="fa-solid fa-expand mr-1"></i>View
                       </span>
-              </div>
+              </button>
 
               
 
@@ -1461,12 +833,12 @@
         
           <div class="group rounded-2xl border border-slate-200/90 bg-slate-50/60 overflow-hidden flex flex-col justify-between hover:shadow-sm transition">
             <div>
-              <div data-lightbox-idx="9" class="gallery-open-trigger cursor-pointer relative aspect-[16/10] bg-slate-900 overflow-hidden select-none">
-                <img id="gal-thumb-img-9" src="src/images/graduate-student-award-original.jpg" alt="Most Outstanding Graduate Student Award Ceremony" draggable="false" style="object-position: 55% 45%; transform: scale(1); transform-origin: 55% 45%;" class="w-full h-full object-cover group-hover:scale-105 transition duration-200 pointer-events-none">
-                <span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] font-semibold backdrop-blur-2xs">
+              <button type="button" data-lightbox-idx="9" class="gallery-open-trigger block w-full cursor-pointer relative aspect-[16/10] bg-slate-900 overflow-hidden select-none">
+                <img loading="lazy" id="gal-thumb-img-9" src="src/images/graduate-student-award.jpg" alt="View photo: Most Outstanding Graduate Student Award Ceremony" draggable="false" style="object-position: 55% 45%; transform: scale(1); transform-origin: 55% 45%;" class="w-full h-full object-cover group-hover:scale-105 transition duration-200 pointer-events-none">
+                <span aria-hidden="true" class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] font-semibold backdrop-blur-2xs">
                         <i class="fa-solid fa-expand mr-1"></i>View
                       </span>
-              </div>
+              </button>
 
               
 
@@ -1925,16 +1297,16 @@
   </main>
 
   <!-- Photo Lightbox Modal -->
-  <div id="lightbox-modal" class="fixed inset-0 z-50 hidden bg-slate-950/90 backdrop-blur-xs flex items-center justify-center p-4">
+  <dialog id="lightbox-modal" aria-labelledby="lightbox-title" aria-describedby="lightbox-caption" class="m-auto w-full max-w-4xl bg-transparent p-4">
     <div class="relative max-w-4xl w-full bg-slate-900 rounded-2xl border border-slate-700 overflow-hidden shadow-2xl">
       <div class="flex items-center justify-between px-4 py-3 border-b border-slate-800 text-white">
-        <span id="lightbox-counter" class="text-xs font-semibold text-slate-400">1 / 10</span>
-        <button id="lightbox-close" type="button" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center cursor-pointer">
+        <span id="lightbox-counter" aria-live="polite" class="text-xs font-semibold text-slate-400">1 / 10</span>
+        <button id="lightbox-close" type="button" aria-label="Close photo viewer" autofocus class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center cursor-pointer">
           <i class="fa-solid fa-xmark"></i>
         </button>
       </div>
       <div class="bg-slate-950 flex items-center justify-center min-h-[280px] max-h-[65vh] overflow-hidden p-4">
-        <img id="lightbox-img" src="https://placehold.co/600x400/png" alt="" class="hidden max-h-[60vh] w-auto object-contain rounded-lg">
+        <img id="lightbox-img" alt="" class="hidden max-h-[60vh] w-auto object-contain rounded-lg">
         <div id="lightbox-svg-holder" class="w-full max-w-md"></div>
       </div>
       <div class="p-4 sm:p-5 bg-slate-900 text-white flex items-center justify-between gap-4">
@@ -1953,7 +1325,7 @@
         </div>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <script>
     const DEFAULT_EDUCATION_ITEMS = [
@@ -1997,6 +1369,7 @@
         caption: "Inspecting storm/sewer instrumentation and flow sensors with safety gears and installing flowmeter at the stormwater outlet.",
         svgType: "manhole",
         imageData: "src/images/flowmeter-installation.jpg",
+        fullImage: "src/images/flowmeter-installation-original.jpg",
         posX: 50,
         posY: 50,
         zoom: 1
@@ -2010,6 +1383,7 @@
         caption: "Executing OSHA-compliant stormwater outlet inspection and calibrating flowmeter.",
         svgType: "tripod",
         imageData: "src/images/flowmeter-calibration.jpg",
+        fullImage: "src/images/flowmeter-calibration-original.jpg",
         posX: 50,
         posY: 40,
         zoom: 1
@@ -2023,6 +1397,7 @@
         caption: "Analyzing stormwater samples to assess water quality across multiple parameters with research groupmates.",
         svgType: "ppe",
         imageData: "src/images/water-quality-analysis.jpg",
+        fullImage: "src/images/water-quality-analysis-original.jpg",
         posX: 50,
         posY: 35,
         zoom: 1
@@ -2036,6 +1411,7 @@
         caption: "Leading a technical field walkthrough on bioretention basin hydraulics, overflow structures, and system-wide stormwater capture.",
         svgType: "tour",
         imageData: "src/images/green-infrastructure-tour.jpg",
+        fullImage: "src/images/green-infrastructure-tour-original.jpg",
         posX: 50,
         posY: 55,
         zoom: 1
@@ -2049,6 +1425,7 @@
         caption: "Collecting surface water quality samples during freezing conditions to evaluate seasonal nutrient and sediment removal in GSI systems.",
         svgType: "sampling",
         imageData: "src/images/water-sampling.jpg",
+        fullImage: "src/images/water-sampling-original.jpg",
         posX: 65,
         posY: 65,
         zoom: 1
@@ -2062,6 +1439,7 @@
         caption: "Performing ASTM hydrometer sedimentation and Atterberg limits testing to characterize engineered rain garden filter media.",
         svgType: "lab",
         imageData: "src/images/bioretention-soil-analysis.jpg",
+        fullImage: "src/images/bioretention-soil-analysis-original.jpg",
         posX: 50,
         posY: 30,
         zoom: 1
@@ -2075,6 +1453,7 @@
         caption: "Presenting research findings on coupled Green Stormwater Infrastructure modeling and urban watershed resilience.",
         svgType: "podium1",
         imageData: "src/images/villanova-presentation.jpg",
+        fullImage: "src/images/villanova-presentation-original.jpg",
         posX: 40,
         posY: 35,
         zoom: 1
@@ -2088,6 +1467,7 @@
         caption: "Delivering oral presentation on PCSWMM system-wide hydrologic performance of green stormwater infrastructure during extreme storms.",
         svgType: "podium2",
         imageData: "src/images/water-resources-congress.jpg",
+        fullImage: "src/images/water-resources-congress-original.jpg",
         posX: 55,
         posY: 25,
         zoom: 1
@@ -2101,6 +1481,7 @@
         caption: "Awarded First Prize for Poster Presentation on 'Impacts of Soil Textural Classification Methods on Choosing Soil Media for Rain Garden.'",
         svgType: "agu",
         imageData: "src/images/agu-poster.jpg",
+        fullImage: "src/images/agu-poster-original.jpg",
         posX: 50,
         posY: 30,
         zoom: 1
@@ -2114,6 +1495,7 @@
         caption: "Receiving the Most Outstanding Graduate Student medallion at the Villanova College of Engineering Dean's Awards Dinner (April 2023).",
         svgType: "award",
         imageData: "src/images/graduate-student-award.jpg",
+        fullImage: "src/images/graduate-student-award-original.jpg",
         posX: 55,
         posY: 45,
         zoom: 1
@@ -2482,6 +1864,7 @@
     let activeProjectFilter = "all";
     let activeGalleryFilter = "all";
     let currentLightboxIndex = 0;
+    let lightboxTrigger = null;
     function escapeHtml(str) {
       return String(str || "")
         .replace(/&/g, "&amp;")
@@ -2675,7 +2058,7 @@
                   <div class="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-white border border-slate-200 p-1.5 flex items-center justify-center shadow-2xs overflow-hidden">
                     ${
                       edu.logoData
-                        ? `<img src="${edu.logoData}" alt="${escapeHtml(edu.institution)} Logo" class="w-full h-full object-contain" />`
+                        ? `<img loading="lazy" src="${edu.logoData}" alt="${escapeHtml(edu.institution)} Logo" class="w-full h-full object-contain" />`
                         : getEducationFallbackLogo(edu.theme)
                     }
                   </div>
@@ -2708,7 +2091,7 @@
               <div class="md:col-span-4 relative min-h-[165px] bg-gradient-to-br ${panelGradient} p-4 flex flex-col justify-between overflow-hidden group">
                 ${
                   edu.campusData
-                    ? `<img src="${edu.campusData}" alt="${escapeHtml(edu.institution)} Campus" class="absolute inset-0 w-full h-full object-cover brightness-75 group-hover:scale-105 transition duration-300" />`
+                    ? `<img loading="lazy" src="${edu.campusData}" alt="${escapeHtml(edu.institution)} Campus" class="absolute inset-0 w-full h-full object-cover brightness-75 group-hover:scale-105 transition duration-300" />`
                     : getEducationFallbackCampus(edu.theme)
                 }
                 <div class="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/45 to-slate-950/25"></div>
@@ -2749,14 +2132,15 @@
         .join("");
     }
 
-    function renderGallery() {
-      const items = portfolioData.gallery || [];
-      const filtered = items
-        .map((item, originalIndex) => ({ ...item, originalIndex }))
-        .filter(item => (activeGalleryFilter === "all" ? true : item.category === activeGalleryFilter));
+    function visibleGalleryItems() {
+      return portfolioData.gallery.filter(item =>
+        activeGalleryFilter === "all" || item.category === activeGalleryFilter
+      );
+    }
 
-      document.getElementById("gallery-grid").innerHTML = filtered
-        .map(item => {
+    function renderGallery() {
+      document.getElementById("gallery-grid").innerHTML = visibleGalleryItems()
+        .map((item, index) => {
           const posX = typeof item.posX === "number" ? item.posX : 50;
           const posY = typeof item.posY === "number" ? item.posY : 50;
           const zoom = typeof item.zoom === "number" ? item.zoom : 1;
@@ -2764,16 +2148,16 @@
           return `
           <div class="group rounded-2xl border border-slate-200/90 bg-slate-50/60 overflow-hidden flex flex-col justify-between hover:shadow-sm transition">
             <div>
-              <div data-lightbox-idx="${item.originalIndex}" class="gallery-open-trigger cursor-pointer relative aspect-[16/10] bg-slate-900 overflow-hidden select-none">
+              <button type="button" data-lightbox-idx="${index}" class="gallery-open-trigger block w-full cursor-pointer relative aspect-[16/10] bg-slate-900 overflow-hidden select-none">
                 ${
                   item.imageData
-                    ? `<img src="${item.imageData}" alt="${escapeHtml(item.title)}" draggable="false" style="object-position: ${posX}% ${posY}%; transform: scale(${zoom}); transform-origin: ${posX}% ${posY}%;" class="w-full h-full object-cover group-hover:scale-105 transition duration-200 pointer-events-none" />`
-                    : `<div class="w-full h-full">${getEngineeringSvg(item.svgType)}</div>`
+                    ? `<img loading="lazy" src="${item.imageData}" alt="View photo: ${escapeHtml(item.title)}" draggable="false" style="object-position: ${posX}% ${posY}%; transform: scale(${zoom}); transform-origin: ${posX}% ${posY}%;" class="w-full h-full object-cover group-hover:scale-105 transition duration-200 pointer-events-none" />`
+                    : `<span class="block w-full h-full" aria-label="View photo: ${escapeHtml(item.title)}">${getEngineeringSvg(item.svgType)}</span>`
                 }
-                <span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] font-semibold backdrop-blur-2xs">
+                <span aria-hidden="true" class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] font-semibold backdrop-blur-2xs">
                   <i class="fa-solid fa-expand mr-1"></i>View
                 </span>
-              </div>
+              </button>
               <div class="p-4">
                 <h3 class="font-bold text-xs sm:text-sm text-navy-900 leading-snug">${escapeHtml(item.title)}</h3>
                 <p class="text-[11px] font-medium text-water-700 mt-0.5">${escapeHtml(item.location)}</p>
@@ -2815,13 +2199,12 @@
         : `<p class="text-xs text-slate-500 py-4 text-center">No publications matched your filter.</p>`;
     }
 
-    function openLightbox(index) {
-      const items = portfolioData.gallery || [];
+    function showLightboxPhoto(index) {
+      const items = visibleGalleryItems();
       if (!items.length) return;
       currentLightboxIndex = (index + items.length) % items.length;
       const item = items[currentLightboxIndex];
 
-      const modal = document.getElementById("lightbox-modal");
       const img = document.getElementById("lightbox-img");
       const svgHolder = document.getElementById("lightbox-svg-holder");
 
@@ -2831,7 +2214,8 @@
       document.getElementById("lightbox-caption").textContent = item.caption;
 
       if (item.imageData) {
-        img.src = item.imageData;
+        img.src = item.fullImage || item.imageData;
+        img.alt = item.title;
         img.classList.remove("hidden");
         svgHolder.classList.add("hidden");
       } else {
@@ -2839,13 +2223,6 @@
         svgHolder.innerHTML = getEngineeringSvg(item.svgType);
         svgHolder.classList.remove("hidden");
       }
-
-      modal.classList.remove("hidden");
-    }
-
-    function closeLightbox() {
-      const modal = document.getElementById("lightbox-modal");
-      if (modal) modal.classList.add("hidden");
     }
 
     document.addEventListener("DOMContentLoaded", () => {
@@ -2878,86 +2255,36 @@
       // Publication Search
       document.getElementById("pub-search")?.addEventListener("input", renderPublications);
 
-      // Open gallery images in the lightbox.
-      document.getElementById("gallery-grid")?.addEventListener("click", e => {
+      const lightbox = document.getElementById("lightbox-modal");
+      const closePhoto = document.getElementById("lightbox-close");
+
+      document.getElementById("gallery-grid").addEventListener("click", e => {
         const trigger = e.target.closest(".gallery-open-trigger");
-        if (trigger) {
-          openLightbox(Number(trigger.getAttribute("data-lightbox-idx")));
-        }
+        if (!trigger) return;
+        lightboxTrigger = trigger;
+        showLightboxPhoto(Number(trigger.dataset.lightboxIdx));
+        lightbox.showModal();
+        closePhoto.focus();
       });
 
-      // Lightbox Controls
-      document.getElementById("lightbox-close")?.addEventListener("click", closeLightbox);
-      document.getElementById("lightbox-prev")?.addEventListener("click", () => openLightbox(currentLightboxIndex - 1));
-      document.getElementById("lightbox-next")?.addEventListener("click", () => openLightbox(currentLightboxIndex + 1));
-      document.getElementById("lightbox-modal")?.addEventListener("click", e => {
-        if (e.target.id === "lightbox-modal") closeLightbox();
+      closePhoto.addEventListener("click", () => lightbox.close());
+      document.getElementById("lightbox-prev").addEventListener("click", () => showLightboxPhoto(currentLightboxIndex - 1));
+      document.getElementById("lightbox-next").addEventListener("click", () => showLightboxPhoto(currentLightboxIndex + 1));
+      lightbox.addEventListener("click", e => {
+        if (e.target === lightbox) lightbox.close();
       });
-      document.addEventListener("keydown", e => {
-        const modal = document.getElementById("lightbox-modal");
-        if (modal.classList.contains("hidden")) return;
-        if (e.key === "Escape") closeLightbox();
-        if (e.key === "ArrowLeft") openLightbox(currentLightboxIndex - 1);
-        if (e.key === "ArrowRight") openLightbox(currentLightboxIndex + 1);
+      lightbox.addEventListener("close", () => {
+        lightboxTrigger?.focus();
+        lightboxTrigger = null;
+      });
+      lightbox.addEventListener("keydown", e => {
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+          e.preventDefault();
+          showLightboxPhoto(currentLightboxIndex + (e.key === "ArrowLeft" ? -1 : 1));
+        }
       });
     });
   </script>
 
 
-      <script>
-        (function() {
-          // The root element's background fills the whole page. As in CSS,
-          // the body's background is used when the root element has none.
-          function getPageBackgroundColor() {
-            var docStyle = window.getComputedStyle(document.documentElement);
-            var color = docStyle.backgroundColor;
-            if ((color === 'rgba(0, 0, 0, 0)' || color === 'transparent') &&
-                docStyle.backgroundImage === 'none' && document.body) {
-              color = window.getComputedStyle(document.body).backgroundColor;
-            }
-            return color || '';
-          }
-
-          var lastReportedColor = '';
-          function reportBackgroundColor() {
-            try {
-              var color = getPageBackgroundColor();
-              if (color === lastReportedColor) return;
-              lastReportedColor = color;
-              window.parent.postMessage({
-                type: 'ATARI_CODE_EMBED_BACKGROUND_COLOR',
-                backgroundColor: color
-              }, '*');
-            } catch (e) {}
-          }
-
-          // The page background usually changes through an attribute on html
-          // or body (for example a theme class), a style sheet in head, or the
-          // system color scheme.
-          if (typeof MutationObserver !== 'undefined') {
-            var observer = new MutationObserver(reportBackgroundColor);
-            observer.observe(document.documentElement, {attributes: true});
-            if (document.body) {
-              observer.observe(document.body, {attributes: true});
-            }
-            if (document.head) {
-              observer.observe(document.head, {
-                attributes: true,
-                childList: true,
-                subtree: true,
-                characterData: true
-              });
-            }
-          }
-          var colorSchemeQuery =
-              window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
-          if (colorSchemeQuery && colorSchemeQuery.addEventListener) {
-            colorSchemeQuery.addEventListener('change', reportBackgroundColor);
-          }
-          window.addEventListener('load', reportBackgroundColor);
-          window.addEventListener('transitionend', reportBackgroundColor);
-          window.addEventListener('animationend', reportBackgroundColor);
-          reportBackgroundColor();
-        })();
-      </script>
     </body></html>
